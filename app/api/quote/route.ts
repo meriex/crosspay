@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { MAX_USD } from "../../../lib/config";
 
 const SOLANA = 792703809;
 const NATIVE_SOL = "11111111111111111111111111111111";
@@ -30,8 +31,11 @@ export async function GET(req: NextRequest) {
       { status: 400 }
     );
   }
-  if (usd > 10) {
-    return NextResponse.json({ error: "Max $10 during testing" }, { status: 400 });
+  if (usd > MAX_USD) {
+    return NextResponse.json(
+      { error: `Maximum payment is $${MAX_USD} for now` },
+      { status: 400 }
+    );
   }
 
   const headers = { "x-cg-pro-api-key": cgKey };

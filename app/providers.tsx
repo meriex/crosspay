@@ -1,16 +1,15 @@
 "use client";
- import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
 import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import type { WalletError } from "@solana/wallet-adapter-base";
-import { PhantomWalletAdapter } from "@solana/wallet-adapter-phantom";
 import "@solana/wallet-adapter-react-ui/styles.css";
 
 export default function Providers({ children }: { children: React.ReactNode }) {
   const [walletError, setWalletError] = useState("");
   const endpoint =
   process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com";
-  const wallets = useMemo(() => [new PhantomWalletAdapter()], []);
+  const wallets = useMemo(() => [], []);
 
   useEffect(() => {
     if (!walletError) return;
@@ -41,8 +40,17 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       (typeof underlying?.code === "number"
         ? `Wallet error code ${underlying.code}`
         : rawErrorString);
-    const message =
-      underlyingError && underlyingError !== error.message
+    const normalized =
+      `${error.message} ${underlyingError}`.toLowerCase();
+    const cancelled =
+      normalized.includes("reject") ||
+      normalized.includes("cancel") ||
+      normalized.includes("denied") ||
+      normalized.includes("declined") ||
+      normalized.includes("4001");
+    const message = cancelled
+      ? "Connection cancelled. Try again when you're ready."
+      : underlyingError && underlyingError !== error.message
         ? `${error.message}: ${underlyingError}`
         : error.message || "Unexpected wallet connection error";
 

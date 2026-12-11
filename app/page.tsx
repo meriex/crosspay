@@ -1,181 +1,128 @@
 "use client";
 import { useState } from "react";
-import dynamic from "next/dynamic";
-import { useWallet, useConnection } from "@solana/wallet-adapter-react";
-import {
-  PublicKey,
-  TransactionInstruction,
-  TransactionMessage,
-  VersionedTransaction,
-  AddressLookupTableAccount,
-} from "@solana/web3.js";
+import Header from "./components/header";
+import Segment from "./components/segment";
+import PayCard from "./components/PayCard";
+import ReceiveCard from "./components/RecieveCard";
 
-const WalletMultiButton = dynamic(
-  async () => (await import("@solana/wallet-adapter-react-ui")).WalletMultiButton,
-  { ssr: false }
-);
+const problems = [
+  [
+    "No bridges, no swaps",
+    "Pay from your Solana wallet. We line up the swap and bridge for you, so there is nothing to learn.",
+  ],
+  [
+    "The exact amount arrives",
+    "Ask for $50 and the receiver gets $50 of USDC or ETH, not whatever is left after fees.",
+  ],
+  [
+    "A fair-price check",
+    "Every quote is compared with live CoinGecko market prices, so you can see what the trip really costs.",
+  ],
+];
 
-function hexToBytes(hex: string) {
-  return Uint8Array.from(hex.match(/.{1,2}/g)!.map((b) => parseInt(b, 16)));
-}
+const steps = [
+  ["1", "Request or send", "Choose an amount, a network and USDC or ETH."],
+  ["2", "Pay from Solana", "Pay with SOL. The swap and bridge happen behind the scenes."],
+  ["3", "Delivered in seconds", "The receiver gets the exact amount on their chain."],
+];
 
 export default function Home() {
-  const { publicKey, sendTransaction } = useWallet();
-  const { connection } = useConnection();
-  const [recipient, setRecipient] = useState("");
-  const [usd, setUsd] = useState("2");
-  const [chain, setChain] = useState("base");
-  const [asset, setAsset] = useState("usdc");
-  const [quote, setQuote] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
-
-  const validRecipient = /^0x[a-fA-F0-9]{40}$/.test(recipient);
-
-  async function getQuote() {
-    if (!publicKey || !validRecipient) return;
-    setLoading(true);
-    setError("");
-    setQuote(null);
-    setStatus("");
-    const params = new URLSearchParams({
-      user: publicKey.toBase58(),
-      recipient,
-      usd,
-      chain,
-      asset,
-    });
-    const res = await fetch(`/api/quote?${params}`);
-    const data = await res.json();
-    if (!res.ok) setError(data.error ?? "Something went wrong");
-    else setQuote(data);
-    setLoading(false);
-  }
-
-  async function pay() {
-    if (!publicKey || !quote) return;
-    try {
-      setError("");
-      setStatus("Waiting for wallet approval…");
-      const step = quote.steps[0];
-
-      const instructions = step.data.instructions.map(
-        (i: any) =>
-          new TransactionInstruction({
-            programId: new PublicKey(i.programId),
-            keys: i.keys.map((k: any) => ({
-              pubkey: new PublicKey(k.pubkey),
-              isSigner: k.isSigner,
-              isWritable: k.isWritable,
-            })),
-            data: hexToBytes(i.data) as any,
-          })
-      );
-
-      const tables = (
-        await Promise.all(
-          step.data.addressLookupTableAddresses.map(async (a: string) =>
-            (await connection.getAddressLookupTable(new PublicKey(a))).value
-          )
-        )
-      ).filter(Boolean) as AddressLookupTableAccount[];
-
-      const { blockhash } = await connection.getLatestBlockhash();
-      const message = new TransactionMessage({
-        payerKey: publicKey,
-        recentBlockhash: blockhash,
-        instructions,
-      }).compileToV0Message(tables);
-
-      const tx = new VersionedTransaction(message);
-      const sig = await sendTransaction(tx, connection);
-      setStatus(`Sent. Waiting for delivery… (${sig.slice(0, 8)}…)`);
-
-      for (let i = 0; i < 40; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
-        const s = await fetch(`/api/status?requestId=${quote.requestId}`);
-        const body = await s.json();
-        setStatus(`Status: ${body.status ?? JSON.stringify(body)}`);
-        if (body.status === "success" || body.status === "failure") break;
-      }
-    } catch (e: any) {
-      setError(e?.message ?? "Payment failed");
-      setStatus("");
-    }
-  }
+  const [tab, setTab] = useState("send");
 
   return (
-    <main className="mx-auto max-w-md space-y-4 p-6">
-      <div className="flex justify-end">
-        <WalletMultiButton />
-      </div>
+    <div className="min-h-screen">
+      <Header />
+      <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-8 sm:pt-14">
+        <section className="grid items-center gap-10 lg:grid-cols-2 lg:gap-16 lg:py-10">
+          <div className="text-center lg:text-left">
+            <h1 className="text-5xl font-semibold leading-[1.05] tracking-tight sm:text-6xl lg:text-7xl">
+              Make Payments From Solana.
+              <br />
+              <span className="mt-4 inline-block rounded-2xl bg-accent px-4 py-1 text-accent-fg">
+                Instantly.
+              </span>
+            </h1>
+            <p className="mx-auto mt-6 max-w-xl text-base text-muted sm:text-lg lg:mx-0">
+              A fast payment system. Send USDC or ETH from your Solana wallet,
+              with no bridges to learn and no waiting around.
+            </p>
+            <div className="mt-8 flex flex-wrap justify-center gap-3 lg:justify-start">
+              <a
+                href="#app"
+                className="rounded-xl bg-accent px-6 py-3 font-semibold text-accent-fg transition hover:opacity-90"
+              >
+                Start paying
+              </a>
+              <a
+                href="#how"
+                className="rounded-xl border border-line bg-surface px-6 py-3 font-semibold transition hover:bg-surface2"
+              >
+                How it works
+              </a>
+            </div>
+          </div>
 
-      <input
-        className="w-full rounded border p-3"
-        placeholder="Receiver address (0x…)"
-        value={recipient}
-        onChange={(e) => setRecipient(e.target.value.trim())}
-      />
-      {recipient && !validRecipient && (
-        <p className="text-sm text-red-500">Not a valid 0x address</p>
-      )}
+          <div id="app" className="mx-auto w-full max-w-md scroll-mt-24 lg:ml-auto lg:mr-0">
+            <div className="mb-4">
+              <Segment
+                value={tab}
+                onChange={setTab}
+                options={[
+                  { value: "send", label: "Send" },
+                  { value: "receive", label: "Receive" },
+                ]}
+              />
+            </div>
+            {tab === "send" ? <PayCard /> : <ReceiveCard />}
+          </div>
+        </section>
 
-      <div className="flex gap-2">
-        <input
-          className="w-full rounded border p-3"
-          type="number"
-          min="1"
-          max="10"
-          value={usd}
-          onChange={(e) => setUsd(e.target.value)}
-        />
-        <select
-          className="rounded border p-3"
-          value={chain}
-          onChange={(e) => setChain(e.target.value)}
-        >
-          <option value="base">Base</option>
-          <option value="arbitrum">Arbitrum</option>
-        </select>
-        <select
-          className="rounded border p-3"
-          value={asset}
-          onChange={(e) => setAsset(e.target.value)}
-        >
-          <option value="usdc">USDC</option>
-          <option value="eth">ETH</option>
-        </select>
-      </div>
-
-      <button
-        onClick={getQuote}
-        disabled={!publicKey || !validRecipient || loading}
-        className="w-full rounded bg-black p-3 text-white disabled:opacity-40"
-      >
-        {loading ? "Getting quote…" : "Get quote"}
-      </button>
-
-      {error && <p className="text-red-500">{error}</p>}
-
-      {quote && (
-        <div className="space-y-2 rounded border p-4">
-          <p>
-            Receiver gets: {quote.receiverGets} {quote.asset.toUpperCase()}
+        <section id="why" className="mt-20 scroll-mt-24">
+          <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+            Why CrossPay
+          </h2>
+          <p className="mt-3 max-w-2xl text-muted">
+            Paying someone on another blockchain usually means finding a bridge,
+            swapping tokens, buying gas on the other side, and hoping nothing
+            goes wrong. CrossPay turns all of that into one payment.
           </p>
-          <p>You pay: {quote.solToPay.toFixed(5)} SOL</p>
-          <p>Cost above market: {quote.overheadPct.toFixed(2)}%</p>
-          <p>Arrives in about {quote.timeEstimateSeconds}s</p>
-          <button
-            onClick={pay}
-            className="w-full rounded bg-green-600 p-3 text-white"
-          >
-            Pay
-          </button>
-          {status && <p className="text-sm">{status}</p>}
-          <p className="text-xs text-gray-500">Price data by CoinGecko API</p>
-        </div>
-      )}
-    </main>
+          <div className="mt-6 grid gap-3 sm:grid-cols-3">
+            {problems.map(([title, text]) => (
+              <div key={title} className="rounded-2xl border border-line bg-surface p-5">
+                <p className="font-semibold">{title}</p>
+                <p className="mt-2 text-sm text-muted">{text}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section id="how" className="mt-16 scroll-mt-24">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
+            How it works
+          </h2>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            {steps.map(([n, title, text]) => (
+              <div
+                key={n}
+                className="flex gap-3 rounded-2xl border border-line bg-surface p-4"
+              >
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-semibold text-accent-fg">
+                  {n}
+                </div>
+                <div>
+                  <p className="font-medium">{title}</p>
+                  <p className="text-sm text-muted">{text}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <footer className="mt-16 flex flex-col items-center justify-between gap-2 border-t border-line pt-6 text-xs text-muted sm:flex-row">
+          <p>© 2026 CrossPay. Payments are final once sent.</p>
+          <p>Data by CoinGecko API · Built on Solana</p>
+        </footer>
+      </main>
+    </div>
   );
 }
