@@ -2,19 +2,11 @@
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Header from "../components/header";
-import PayCard from "../components/PayCard";
+import PayLink from "../components/paylink";
 
 function PayInner() {
   const sp = useSearchParams();
-  return (
-    <PayCard
-      locked
-      recipient={sp.get("to") ?? ""}
-      usd={sp.get("amount") ?? ""}
-      chain={sp.get("chain") ?? "base"}
-      asset={sp.get("asset") ?? "usdc"}
-    />
-  );
+  return <PayLink locked to={sp.get("to") ?? ""} usd={sp.get("amount") ?? ""} />;
 }
 
 export default function PayPage() {

@@ -14,13 +14,18 @@ function Badge({ text }: { text: string }) {
 export default function NetworkSelect({
   value,
   onChange,
+  allowedValues,
 }: {
   value: string;
   onChange: (value: string) => void;
+  allowedValues?: string[];
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const current = CHAIN_OPTIONS.find((chain) => chain.value === value);
+  const visibleChains = allowedValues
+    ? CHAIN_OPTIONS.filter((chain) => allowedValues.includes(chain.value))
+    : CHAIN_OPTIONS;
 
   useEffect(() => {
     function close(event: MouseEvent) {
@@ -53,7 +58,7 @@ export default function NetworkSelect({
 
       {open && (
         <ul className="absolute z-20 mt-2 max-h-64 w-full min-w-[170px] overflow-auto rounded-2xl border border-line bg-surface p-1 shadow-lg">
-          {CHAIN_OPTIONS.map((chain) => (
+          {visibleChains.map((chain) => (
             <li key={chain.value}>
               <button
                 type="button"

@@ -4,6 +4,7 @@ import { MAX_USD } from "../../../lib/config";
 const SOLANA = 792703809;
 const NATIVE_SOL = "11111111111111111111111111111111";
 const SOL_MINT = "So11111111111111111111111111111111111111112";
+const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const NATIVE_ETH = "0x0000000000000000000000000000000000000000";
 
 const CHAINS: Record<string, { id: number; usdc: string }> = {
@@ -24,6 +25,7 @@ export async function GET(req: NextRequest) {
   const usd = Number(searchParams.get("usd"));
   const chain = CHAINS[searchParams.get("chain") ?? "base"];
   const asset = searchParams.get("asset") === "eth" ? "eth" : "usdc";
+  const payAsset = searchParams.get("payAsset") === "usdc" ? "usdc" : "sol";
 
   if (!user || !recipient || !usd || usd <= 0 || !chain) {
     return NextResponse.json(
@@ -40,7 +42,7 @@ export async function GET(req: NextRequest) {
 
   const headers = { "x-cg-pro-api-key": cgKey };
 
-  // SOL price 
+  // SOL price
   const solRes = await fetch(
     `https://pro-api.coingecko.com/api/v3/onchain/simple/networks/solana/token_price/${SOL_MINT}`,
     { headers, cache: "no-store" }
@@ -51,10 +53,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "No SOL price" }, { status: 502 });
   }
 
-  // ETH price 
-  let ethPrice = 0;
   let destinationCurrency = chain.usdc;
   let amount = Math.round(usd * 1_000_000).toString(); // USDC has 6 decimals
+  let ethPrice = 0;
 
   if (asset === "eth") {
     const ethRes = await fetch(
@@ -66,12 +67,10 @@ export async function GET(req: NextRequest) {
     if (!ethPrice) {
       return NextResponse.json({ error: "No ETH price" }, { status: 502 });
     }
-    const ethAmount = usd / ethPrice;
-    amount = (
-      BigInt(Math.round(ethAmount * 1e9)) * BigInt("1000000000")
-    ).toString();
     destinationCurrency = NATIVE_ETH;
+    amount = BigInt(Math.round((usd / ethPrice) * 1e18)).toString();
   }
+  const originCurrency = payAsset === "usdc" ? SOL_USDC : NATIVE_SOL;
 
   // the real quote
   const relayRes = await fetch("https://api.relay.link/quote/v3", {
@@ -81,7 +80,7 @@ export async function GET(req: NextRequest) {
       user,
       originChainId: SOLANA,
       destinationChainId: chain.id,
-      originCurrency: NATIVE_SOL,
+      originCurrency,
       destinationCurrency,
       amount,
       tradeType: "EXACT_OUTPUT",
@@ -99,7 +98,7 @@ export async function GET(req: NextRequest) {
   const decimals = d.currencyOut.currency.decimals;
   const solToPay = Number(d.currencyIn.amountFormatted);
   const receiverGets = Number(d.currencyOut.amountFormatted);
-  const receiverUsd = asset === "eth" ? receiverGets * ethPrice : receiverGets;
+  const receiverUsd = receiverGets;
   const paidAtMarketUsd = solToPay * solPrice;
   const overheadPct = ((paidAtMarketUsd - receiverUsd) / paidAtMarketUsd) * 100;
 
@@ -109,7 +108,7 @@ export async function GET(req: NextRequest) {
     receiverUsd,
     solToPay,
     solPriceUsd: solPrice,
-    ethPriceUsd: ethPrice || null,
+    payAsset,
     overheadPct,
     minimumReceived: Number(d.currencyOut.minimumAmount) / 10 ** decimals,
     timeEstimateSeconds: d.timeEstimate,

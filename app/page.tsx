@@ -2,28 +2,28 @@
 import { useState } from "react";
 import Header from "./components/header";
 import Segment from "./components/segment";
-import PayCard from "./components/PayCard";
 import ReceiveCard from "./components/RecieveCard";
+import PayLink from "./components/paylink";
 
 const problems = [
   [
     "No bridges, no swaps",
-    "Pay from your Solana wallet. We line up the swap and bridge for you, so there is nothing to learn.",
+    "Create one payment link and let the payer choose where they pay from.",
   ],
   [
     "The exact amount arrives",
-    "Ask for $50 and the receiver gets $50 of USDC or ETH, not whatever is left after fees.",
+    "Ask for $50 and the receiver gets the requested value in SOL.",
   ],
   [
     "A fair-price check",
-    "Every quote is compared with live CoinGecko market prices, so you can see what the trip really costs.",
+    "Quotes use live CoinGecko market prices, so the amount and cost stay clear.",
   ],
 ];
 
 const steps = [
-  ["1", "Request or send", "Choose an amount, a network and USDC or ETH."],
-  ["2", "Pay from Solana", "Pay with SOL. The swap and bridge happen behind the scenes."],
-  ["3", "Delivered in seconds", "The receiver gets the exact amount on their chain."],
+  ["1", "Create a request", "Add a Solana address and the USD value to receive."],
+  ["2", "Choose how to pay", "The payer selects Solana, Base or Arbitrum and pays with SOL or USDC."],
+  ["3", "Delivered in SOL", "CrossPay routes the payment to the receiver's Solana wallet."],
 ];
 
 export default function Home() {
@@ -36,15 +36,15 @@ export default function Home() {
         <section className="grid items-center gap-10 lg:grid-cols-2 lg:gap-16 lg:py-10">
           <div className="text-center lg:text-left">
             <h1 className="text-5xl font-semibold leading-[1.05] tracking-tight sm:text-6xl lg:text-7xl">
-              Make Payments From Solana.
+              Send and receive payments on Solana.
               <br />
               <span className="mt-4 inline-block rounded-2xl bg-accent px-4 py-1 text-accent-fg">
                 Instantly.
               </span>
             </h1>
             <p className="mx-auto mt-6 max-w-xl text-base text-muted sm:text-lg lg:mx-0">
-              A fast payment system. Send USDC or ETH from your Solana wallet,
-              with no bridges to learn and no waiting around.
+              Create a payment link or pay from Solana, Base or Arbitrum.
+              The receiver gets SOL, with no bridge setup required.
             </p>
             <div className="mt-8 flex flex-wrap justify-center gap-3 lg:justify-start">
               <a
@@ -68,12 +68,12 @@ export default function Home() {
                 value={tab}
                 onChange={setTab}
                 options={[
-                  { value: "send", label: "Send" },
-                  { value: "receive", label: "Receive" },
+                  { value: "send", label: "Pay" },
+                  { value: "receive", label: "Get paid" },
                 ]}
               />
             </div>
-            {tab === "send" ? <PayCard /> : <ReceiveCard />}
+            {tab === "send" ? <PayLink /> : <ReceiveCard />}
           </div>
         </section>
 

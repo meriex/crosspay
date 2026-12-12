@@ -6,6 +6,7 @@ export type ChainOption = {
 };
 
 export const CHAIN_OPTIONS: ChainOption[] = [
+  { value: "solana", label: "Solana", short: "S", enabled: true },
   { value: "base", label: "Base", short: "B", enabled: true },
   { value: "arbitrum", label: "Arbitrum", short: "A", enabled: true },
   { value: "ethereum", label: "Ethereum", short: "E", enabled: false },

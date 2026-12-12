@@ -1,4 +1,9 @@
-type Option = { value: string; label: string };
+type Option = {
+  value: string;
+  label: string;
+  disabled?: boolean;
+  badge?: string;
+};
 
 export default function Segment({
   options,
@@ -15,14 +20,18 @@ export default function Segment({
         <button
           key={o.value}
           type="button"
+          disabled={o.disabled}
           onClick={() => onChange(o.value)}
           className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
             value === o.value
               ? "bg-surface text-fg shadow-sm"
               : "text-muted hover:text-fg"
-          }`}
+          } ${o.disabled ? "cursor-not-allowed opacity-40" : ""}`}
         >
-          {o.label}
+          <span className="flex items-center justify-center gap-1">
+            {o.label}
+            {o.badge && <span className="text-[10px] text-muted">{o.badge}</span>}
+          </span>
         </button>
       ))}
     </div>
