@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { Buffer } from "buffer";
 import { useWallet, useConnection } from "@solana/wallet-adapter-react";
 import {
+  SystemProgram,
+  Transaction,
   PublicKey,
   TransactionInstruction,
   TransactionMessage,
@@ -11,8 +13,10 @@ import {
 } from "@solana/web3.js";
 import Segment from "./segment";
 import NetworkSelect from "./NetworkSelect";
+import AssetSelect from "./AssetSelect";
 import { ACTIVE_CHAINS, chainLabel } from "../../lib/chains";
-import { MAX_USD } from "../../lib/config";
+import { MAX_USD, MIN_USD } from "../../lib/config";
+import { isEvmAddress, isSolAddress } from "../../lib/solana";
 
 function hexToBytes(hex: string) {
   return Buffer.from(hex, "hex");
@@ -33,7 +37,7 @@ export default function PayCard({
   recipient: r0 = "",
   usd: u0 = "",
   chain: c0 = "",
-  asset: a0 = "usdc",
+  asset: a0 = "",
   locked = false,
 }: Props) {
   const { publicKey, sendTransaction } = useWallet();
@@ -41,7 +45,8 @@ export default function PayCard({
   const [recipient, setRecipient] = useState(r0);
   const [usd, setUsd] = useState(u0);
   const [chain, setChain] = useState(ACTIVE_CHAINS.includes(c0) ? c0 : "");
-  const [asset, setAsset] = useState(a0 === "eth" ? "eth" : "usdc");
+  const [asset, setAsset] = useState(a0 === "eth" ? "eth" : a0 === "usdc" ? "usdc" : "");
+  const [payAsset, setPayAsset] = useState<"sol" | "usdc">("sol");
   type RelayInstruction = {
     programId: string;
     keys: Array<{
@@ -75,8 +80,18 @@ export default function PayCard({
   const [sig, setSig] = useState("");
   const [done, setDone] = useState(false);
 
-  const validRecipient = /^0x[a-fA-F0-9]{40}$/.test(recipient);
-  const validAmount = Number(usd) > 0 && Number(usd) <= MAX_USD;
+  const validRecipient = isSolAddress(recipient) || isEvmAddress(recipient);
+  const addressKind = isSolAddress(recipient)
+    ? "solana"
+    : isEvmAddress(recipient)
+      ? "evm"
+      : "unknown";
+  const validAmount =
+    Number(usd) >= MIN_USD && Number(usd) <= MAX_USD;
+  const validAsset =
+    addressKind === "solana"
+      ? asset === "sol"
+      : asset === "eth" || asset === "usdc";
   const overMax = Number(usd) > MAX_USD;
   const validChain = ACTIVE_CHAINS.includes(chain);
   const linkChainOk = ACTIVE_CHAINS.includes(c0);
@@ -101,12 +116,35 @@ export default function PayCard({
     setQuote(null);
     setStatus("");
     setDone(false);
+    if (addressKind === "solana") {
+      const res = await fetch(`/api/sol-quote?usd=${usd}`);
+      const data = await res.json();
+      setLoading(false);
+      if (!res.ok) {
+        setError(data.error ?? "Something went wrong");
+        return;
+      }
+      setAsset("sol");
+      setChain("solana");
+      setQuote({
+        asset: "sol",
+        receiverGets: data.solAmount,
+        solToPay: data.solAmount,
+        overheadPct: 0,
+        timeEstimateSeconds: 1,
+        requestId: "",
+        steps: [],
+      });
+      return;
+    }
+
     const params = new URLSearchParams({
       user: publicKey.toBase58(),
       recipient,
       usd,
       chain,
       asset,
+      payAsset,
     });
     const res = await fetch(`/api/quote?${params}`);
     const data = await res.json();
@@ -121,6 +159,35 @@ export default function PayCard({
     try {
       setError("");
       setStatus("Approve the payment in your wallet…");
+      if (addressKind === "solana") {
+        const { blockhash, lastValidBlockHeight } =
+          await connection.getLatestBlockhash();
+        const transaction = new Transaction({
+          feePayer: publicKey,
+          blockhash,
+          lastValidBlockHeight,
+        }).add(
+          SystemProgram.transfer({
+            fromPubkey: publicKey,
+            toPubkey: new PublicKey(recipient),
+            lamports: Math.ceil(quote.solToPay * 1e9),
+          })
+        );
+        const signature = await sendTransaction(transaction, connection);
+        setSig(signature);
+        setStatus("Confirming on Solana…");
+        const confirmation = await connection.confirmTransaction(
+          { signature, blockhash, lastValidBlockHeight },
+          "confirmed"
+        );
+        if (confirmation.value.err) {
+          throw new Error("The Solana network rejected the transaction");
+        }
+        setDone(true);
+        setStatus("Delivered");
+        setPaying(false);
+        return;
+      }
       const step = quote.steps[0];
 
       const instructions = step.data.instructions.map(
@@ -227,15 +294,21 @@ export default function PayCard({
             <label className="text-xs uppercase tracking-wide text-muted">Receiver address</label>
             <input
               className="w-full rounded-xl border border-line bg-transparent p-3 text-sm outline-none placeholder:text-muted focus:border-accent"
-              placeholder="0x…"
+              placeholder="Paste wallet address"
               value={recipient}
               onChange={(e) => {
                 invalidateQuote();
-                setRecipient(e.target.value.trim());
+                const nextRecipient = e.target.value.trim();
+                setRecipient(nextRecipient);
+                setAsset("");
+                setChain("");
+                setPayAsset(isSolAddress(nextRecipient) ? "sol" : "usdc");
               }}
             />
             {recipient && !validRecipient && (
-              <p className="text-xs text-red-500">That isn&apos;t a valid 0x address</p>
+              <p className="text-xs text-red-500">
+                Enter a valid Solana or 0x wallet address
+              </p>
             )}
           </div>
 
@@ -266,43 +339,105 @@ export default function PayCard({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-2">
-              <label className="text-xs uppercase tracking-wide text-muted">Network</label>
-              <NetworkSelect
-                value={chain}
-                onChange={(value) => {
-                  invalidateQuote();
-                  setChain(value);
-                }}
-              />
+          {addressKind !== "unknown" && (
+            <div className="space-y-4">
+              {addressKind === "evm" && (
+                <div className="space-y-2">
+                  <label className="text-xs uppercase tracking-wide text-muted">
+                    Asset you want to send
+                  </label>
+                  <AssetSelect
+                    value={asset}
+                    onChange={(value) => {
+                      invalidateQuote();
+                      setAsset(value);
+                    }}
+                  />
+                </div>
+              )}
+
+              {addressKind === "evm" ? (
+                <div className="space-y-2">
+                  <label className="text-xs uppercase tracking-wide text-muted">Network</label>
+                  <NetworkSelect
+                    value={chain}
+                    allowedValues={[
+                      "base",
+                      "arbitrum",
+                      "ethereum",
+                      "optimism",
+                      "polygon",
+                      "bnb",
+                      "avalanche",
+                      "linea",
+                    ]}
+                    onChange={(value) => {
+                      invalidateQuote();
+                      setChain(value);
+                    }}
+                  />
+                </div>
+              ) : (
+                <div className="rounded-xl bg-surface2 p-3 text-sm text-muted">
+                  Network: Solana
+                </div>
+              )}
+
+              {addressKind === "evm" ? (
+                <div className="space-y-2">
+                  <label className="text-xs uppercase tracking-wide text-muted">
+                    Pay with
+                  </label>
+                  <Segment
+                    value={payAsset}
+                    onChange={(value) => {
+                      invalidateQuote();
+                      setPayAsset(value as "sol" | "usdc");
+                    }}
+                    options={[
+                      { value: "sol", label: "SOL" },
+                      { value: "usdc", label: "USDC" },
+                    ]}
+                  />
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <label className="text-xs uppercase tracking-wide text-muted">
+                    Pay with
+                  </label>
+                  <Segment
+                    value="sol"
+                    onChange={() => {}}
+                    options={[{ value: "sol", label: "SOL" }]}
+                  />
+                </div>
+              )}
             </div>
-            <div className="space-y-2">
-              <label className="text-xs uppercase tracking-wide text-muted">Asset</label>
-              <Segment
-                value={asset}
-                onChange={(value) => {
-                  invalidateQuote();
-                  setAsset(value);
-                }}
-                options={[
-                  { value: "usdc", label: "USDC" },
-                  { value: "eth", label: "ETH" },
-                ]}
-              />
-            </div>
-          </div>
+          )}
         </>
       )}
 
       {!quote && (
         <button
           onClick={getQuote}
-          disabled={!publicKey || !validRecipient || !validAmount || !validChain || loading}
+          disabled={
+            !publicKey ||
+            !validRecipient ||
+            !validAmount ||
+            !validChain ||
+            !validAsset ||
+            loading
+          }
           className={primaryBtn}
         >
           {!publicKey
             ? "Connect your wallet to continue"
+            : !validAmount
+            ? "Enter an amount"
+            : !validAsset
+            ? "Choose asset"
+            : !validChain
+            ? "Choose network"
             : loading
             ? "Getting quote…"
             : "Get quote"}

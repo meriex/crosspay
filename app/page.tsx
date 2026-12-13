@@ -3,7 +3,7 @@ import { useState } from "react";
 import Header from "./components/header";
 import Segment from "./components/segment";
 import ReceiveCard from "./components/RecieveCard";
-import PayLink from "./components/paylink";
+import PayCard from "./components/PayCard";
 
 const problems = [
   [
@@ -43,8 +43,8 @@ export default function Home() {
               </span>
             </h1>
             <p className="mx-auto mt-6 max-w-xl text-base text-muted sm:text-lg lg:mx-0">
-              Create a payment link or pay from Solana, Base or Arbitrum.
-              The receiver gets SOL, with no bridge setup required.
+              Pay or create payment link and get paid in Sol or Usdc, you can pay 
+              or receive payments from other chains all on sol
             </p>
             <div className="mt-8 flex flex-wrap justify-center gap-3 lg:justify-start">
               <a
@@ -73,7 +73,7 @@ export default function Home() {
                 ]}
               />
             </div>
-            {tab === "send" ? <PayLink /> : <ReceiveCard />}
+            {tab === "send" ? <PayCard /> : <ReceiveCard />}
           </div>
         </section>
 
@@ -119,7 +119,7 @@ export default function Home() {
         </section>
 
         <footer className="mt-16 flex flex-col items-center justify-between gap-2 border-t border-line pt-6 text-xs text-muted sm:flex-row">
-          <p>© 2026 CrossPay. Payments are final once sent.</p>
+          <p>CrossPay powered by Solana</p>
           <p>Data by CoinGecko API · Built on Solana</p>
         </footer>
       </main>

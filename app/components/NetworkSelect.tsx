@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CHAIN_OPTIONS } from "../../lib/chains";
+import type { ChainOption } from "../../lib/chains";
 
 function Badge({ text }: { text: string }) {
   return (
@@ -15,17 +16,21 @@ export default function NetworkSelect({
   value,
   onChange,
   allowedValues,
+  options = CHAIN_OPTIONS,
+  placeholder = "Choose a network",
 }: {
   value: string;
   onChange: (value: string) => void;
   allowedValues?: string[];
+  options?: ChainOption[];
+  placeholder?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const current = CHAIN_OPTIONS.find((chain) => chain.value === value);
+  const current = options.find((chain) => chain.value === value);
   const visibleChains = allowedValues
-    ? CHAIN_OPTIONS.filter((chain) => allowedValues.includes(chain.value))
-    : CHAIN_OPTIONS;
+    ? options.filter((chain) => allowedValues.includes(chain.value))
+    : options;
 
   useEffect(() => {
     function close(event: MouseEvent) {
@@ -51,7 +56,7 @@ export default function NetworkSelect({
             {current.label}
           </span>
         ) : (
-          <span className="text-muted">Choose network</span>
+          <span className="px-1 text-muted">{placeholder}</span>
         )}
         <span className="text-muted">▾</span>
       </button>

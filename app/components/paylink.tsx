@@ -1,20 +1,12 @@
 "use client";
+
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useWallet, useConnection } from "@solana/wallet-adapter-react";
-import {
-  AddressLookupTableAccount,
-  PublicKey,
-  SystemProgram,
-  Transaction,
-  TransactionInstruction,
-  TransactionMessage,
-  VersionedTransaction,
-} from "@solana/web3.js";
-import { Buffer } from "buffer";
+import { PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import Segment from "./segment";
 import NetworkSelect from "./NetworkSelect";
-import AssetSelect from "./AssetSelect";
+import { PAY_FROM_OPTIONS } from "../../lib/chains";
 import { MAX_USD, MIN_USD } from "../../lib/config";
 import { isEvmAddress, isSolAddress } from "../../lib/solana";
 
@@ -27,314 +19,217 @@ type SolQuote = {
 };
 
 type EvmQuote = {
+  symbol: string;
   payAmount: number;
-  receiverGets: number;
+  manualAmount: string;
+  receiverSol: number;
   overheadPct: number | null;
   timeEstimateSeconds: number;
-  requestId: string;
-  steps: Array<{
-    depositAddress?: {
-      address?: string;
-      type?: string;
-    };
-    data?: {
-      chainId?: number;
-      value?: string;
-      to?: string;
-    };
-  }>;
+  depositAddress: string;
+  tx: { to: string; data: string; value: string; chainId: number };
 };
 
-type RelayInstruction = {
-  programId: string;
-  keys: Array<{
-    pubkey: string;
-    isSigner: boolean;
-    isWritable: boolean;
-  }>;
-  data: string;
-};
-
-type RelayQuote = {
-  asset: string;
-  receiverGets: number;
-  solToPay: number;
-  payAsset: "sol" | "usdc";
-  overheadPct: number;
-  timeEstimateSeconds: number;
-  requestId: string;
-  steps: Array<{
-    data: {
-      instructions: RelayInstruction[];
-      addressLookupTableAddresses: string[];
-    };
-  }>;
+type Eip1193 = {
+  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
 };
 
 const primaryBtn =
   "w-full rounded-xl bg-accent p-4 font-semibold text-accent-fg transition hover:opacity-90 disabled:opacity-40";
+const smallBtn =
+  "flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium transition hover:bg-surface2";
 
-function friendly(msg: string) {
-  const m = msg.toLowerCase();
-  if (m.includes("rejected") || m.includes("denied") || m.includes("cancel"))
-    return "You cancelled the payment.";
-  if (m.includes("insufficient") || m.includes("0x1"))
-    return "Not enough SOL in your wallet for this payment plus the network fee.";
-  return msg;
+function getEthereum(): Eip1193 | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as unknown as { ethereum?: Eip1193 }).ethereum;
 }
 
-export default function PayLink({ to: t0 = "", usd: u0 = "", locked = false }: Props) {
+function friendly(error: unknown) {
+  const code = (error as { code?: number })?.code;
+  const message =
+    error instanceof Error
+      ? error.message
+      : (error as { message?: string })?.message ?? "Payment failed";
+  const normalized = message.toLowerCase();
+
+  if (
+    code === 4001 ||
+    normalized.includes("reject") ||
+    normalized.includes("denied") ||
+    normalized.includes("cancel")
+  ) {
+    return "You cancelled the payment. No funds were sent.";
+  }
+  if (normalized.includes("insufficient")) {
+    return "Not enough balance for this payment and the network fee.";
+  }
+  return message;
+}
+
+export default function PayLink({
+  to: toInitial = "",
+  usd: usdInitial = "",
+  locked = false,
+}: Props) {
   const { publicKey, sendTransaction } = useWallet();
   const { connection } = useConnection();
-  const [to, setTo] = useState(t0);
-  const [usd, setUsd] = useState(u0);
-  const [payWith, setPayWith] = useState("solana");
-  const [destinationNetwork, setDestinationNetwork] = useState(
-    ""
+
+  const [to, setTo] = useState(toInitial);
+  const [usd, setUsd] = useState(usdInitial);
+  const [payWith, setPayWith] = useState("");
+  const [evmAsset, setEvmAsset] = useState("eth");
+  const [mode, setMode] = useState("wallet");
+  const [refund, setRefund] = useState("");
+  const [evmAccount, setEvmAccount] = useState(() =>
+    typeof window === "undefined"
+      ? ""
+      : localStorage.getItem("crosspayEvmAccount") ?? ""
   );
-  const [destinationAsset, setDestinationAsset] = useState(
-    ""
-  );
-  const [directPayAsset, setDirectPayAsset] = useState<"sol" | "usdc">("sol");
-  const [quote, setQuote] = useState<SolQuote | null>(null);
-  const [relayQuote, setRelayQuote] = useState<RelayQuote | null>(null);
+
+  useEffect(() => {
+    function syncEvmAccount() {
+      setEvmAccount(localStorage.getItem("crosspayEvmAccount") ?? "");
+    }
+    window.addEventListener("crosspay:evm-account", syncEvmAccount);
+    window.addEventListener("storage", syncEvmAccount);
+    return () => {
+      window.removeEventListener("crosspay:evm-account", syncEvmAccount);
+      window.removeEventListener("storage", syncEvmAccount);
+    };
+  }, []);
+
+  const [solQuote, setSolQuote] = useState<SolQuote | null>(null);
   const [evmQuote, setEvmQuote] = useState<EvmQuote | null>(null);
-  const [evmAsset, setEvmAsset] = useState("usdc");
-  const [refundAddress, setRefundAddress] = useState("");
-  const [gettingEvmQuote, setGettingEvmQuote] = useState(false);
-  const [copiedDeposit, setCopiedDeposit] = useState(false);
   const [quoting, setQuoting] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [watching, setWatching] = useState(false);
+  const [delivery, setDelivery] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const [sig, setSig] = useState("");
+  const [txLink, setTxLink] = useState("");
   const [done, setDone] = useState(false);
+  const [copied, setCopied] = useState("");
 
-  const validTo = isSolAddress(to);
-  const validEvmTo = isEvmAddress(to);
-  const addressKind = validTo ? "solana" : validEvmTo ? "evm" : "unknown";
+  const validTo = isSolAddress(to) || isEvmAddress(to);
+  const validSolTo = isSolAddress(to);
+  const amountLocked = locked && usdInitial !== "";
   const amountNum = Number(usd);
   const validAmount = amountNum >= MIN_USD && amountNum <= MAX_USD;
   const badAmount = usd !== "" && !validAmount;
-  const validRefundAddress = /^0x[a-fA-F0-9]{40}$/.test(refundAddress);
-  const readyForDirectQuote =
-    validEvmTo &&
-    validAmount &&
-    !!destinationNetwork &&
-    !!destinationAsset &&
-    (destinationNetwork === "base" || destinationNetwork === "arbitrum");
+  const validRefund = /^0x[a-fA-F0-9]{40}$/.test(refund);
+  const networkName = payWith === "base" ? "Base" : "Arbitrum";
+  const isEvm = payWith === "base" || payWith === "arbitrum";
 
-  const quoteButtonText = !validAmount
-    ? "Enter an amount"
-    : !destinationNetwork
-      ? "Choose network"
-      : !destinationAsset
-        ? "Choose asset"
-        : !publicKey
-          ? "Connect wallet to quote"
-          : quoting
-            ? "Getting quote…"
-            : "Get payment quote";
-
-  function invalidateQuote() {
-    setQuote(null);
-    setRelayQuote(null);
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    setSolQuote(null);
     setEvmQuote(null);
-    setQuoting(false);
-    setCopiedDeposit(false);
     setError("");
     setStatus("");
     setDone(false);
-  }
+    setWatching(false);
+    setDelivery("");
 
-  async function getEvmQuote() {
-    if (!validTo || !validAmount || !validRefundAddress) return;
-    setGettingEvmQuote(true);
-    setEvmQuote(null);
-    setError("");
-
-    try {
-      const params = new URLSearchParams({
-        to,
-        refund: refundAddress,
-        usd,
-        receive: "sol",
-        from: payWith,
-        pay: evmAsset,
-      });
-      const res = await fetch(`/api/receive-quote?${params}`);
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Could not get a payment quote");
-      } else {
-        setEvmQuote(data);
-      }
-    } catch {
-      setError("Could not reach the payment quote service");
-    } finally {
-      setGettingEvmQuote(false);
-    }
-  }
-
-  async function copyDepositAddress(address: string) {
-    await navigator.clipboard.writeText(address);
-    setCopiedDeposit(true);
-  }
-
-  async function getSolQuote() {
-    if (!validTo || !validAmount) return;
-    setQuoting(true);
-    setError("");
-    setQuote(null);
-    try {
-      const res = await fetch(`/api/sol-quote?usd=${amountNum}`);
-      const data = await res.json();
-      if (!res.ok) setError(data.error ?? "Could not get a price");
-      else setQuote(data);
-    } catch {
-      setError("Could not reach the price service");
-    } finally {
-      setQuoting(false);
-    }
-  }
-
-  async function getDirectRelayQuote() {
-    if (
-      !publicKey ||
-      !validEvmTo ||
-      !validAmount ||
-      !destinationAsset ||
-      (destinationNetwork !== "base" && destinationNetwork !== "arbitrum")
-    ) {
-      return;
-    }
-
-    setQuoting(true);
-    setError("");
-    setRelayQuote(null);
-    try {
-      const params = new URLSearchParams({
-        user: publicKey.toBase58(),
-        recipient: to,
-        usd,
-        chain: destinationNetwork,
-        payAsset: directPayAsset,
-        asset: destinationAsset,
-      });
-      const res = await fetch(`/api/quote?${params}`);
-      const data = await res.json();
-      if (!res.ok) setError(data.error ?? "Could not get a payment quote");
-      else setRelayQuote(data);
-    } catch {
-      setError("Could not reach the payment quote service");
-    } finally {
-      setQuoting(false);
-    }
-  }
-
-  // Fetch a CoinGecko-based price whenever the details change
-  useEffect(() => {
-    if (
-      payWith !== "solana" ||
-      !validTo ||
-      !validAmount ||
-      destinationNetwork !== "solana" ||
-      destinationAsset !== "usdc"
-    ) {
-      return;
-    }
+    if (!payWith || !validTo || !validAmount) return;
+    if (payWith === "solana" && !validSolTo) return;
+    if (isEvm && mode === "manual" && !validRefund) return;
+    if (isEvm && mode === "wallet" && !evmAccount) return;
 
     let cancelled = false;
-    const t = setTimeout(async () => {
-      if (!cancelled) setQuoting(true);
+    setQuoting(true);
+    const timeout = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/sol-quote?usd=${amountNum}`);
-        const data = await res.json();
+        const url = isEvm
+          ? `/api/receive-quote?${new URLSearchParams({
+              to,
+              usd: String(amountNum),
+              from: payWith,
+              pay: evmAsset,
+              refund: mode === "wallet" ? evmAccount : refund,
+            })}`
+          : `/api/sol-quote?usd=${amountNum}`;
+        const response = await fetch(url);
+        const data = await response.json();
         if (cancelled) return;
-        if (!res.ok) setError(data.error ?? "Could not get a price");
-        else setQuote(data);
+        if (!response.ok) {
+          setError(data.error ?? "Could not get a quote");
+        } else if (isEvm) {
+          setEvmQuote(data as EvmQuote);
+          if (mode === "manual") setWatching(true);
+        } else {
+          setSolQuote(data as SolQuote);
+        }
       } catch {
-        if (!cancelled) setError("Could not reach the price service");
+        if (!cancelled) setError("Could not reach the quote service");
       }
       if (!cancelled) setQuoting(false);
-    }, 400);
+    }, 500);
 
     return () => {
       cancelled = true;
-      clearTimeout(t);
+      clearTimeout(timeout);
+      setQuoting(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [to, usd, payWith, destinationNetwork, destinationAsset]);
+  }, [to, usd, payWith, evmAsset, mode, refund, evmAccount]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
-  async function pay() {
-    if (!publicKey || paying) return;
-    if (!relayQuote && (!quote || destinationNetwork !== "solana")) return;
+  useEffect(() => {
+    if (!watching || !evmQuote) return;
+    const depositAddress = evmQuote.depositAddress;
+    let stopped = false;
 
+    async function poll() {
+      try {
+        const response = await fetch(
+          `/api/deposit-status?address=${depositAddress}`
+        );
+        const body = await response.json();
+        if (stopped) return;
+
+        if (body.status === "success") {
+          setDone(true);
+          setStatus("");
+          setWatching(false);
+          if (body.outTxHash) {
+            setTxLink(`https://solscan.io/tx/${body.outTxHash}`);
+          }
+        } else if (["failure", "refunded", "refund"].includes(body.status)) {
+          setError(
+            "The payment could not be completed. Funds already sent are refunded to the refund address."
+          );
+          setStatus("");
+          setWatching(false);
+        } else {
+          setDelivery(body.status ?? "waiting");
+        }
+      } catch {
+        // Keep polling.
+      }
+    }
+
+    void poll();
+    const interval = setInterval(() => void poll(), 4000);
+    return () => {
+      stopped = true;
+      clearInterval(interval);
+    };
+  }, [watching, evmQuote]);
+
+  async function copyText(value: string, label: string) {
+    await navigator.clipboard.writeText(value);
+    setCopied(label);
+    setTimeout(() => setCopied(""), 1500);
+  }
+
+  async function paySolana() {
+    if (!publicKey || !solQuote || paying) return;
     setPaying(true);
     try {
       setError("");
       setStatus("Approve the payment in your wallet…");
-
-      if (relayQuote) {
-        const step = relayQuote.steps[0];
-        const instructions = step.data.instructions.map(
-          (instruction) =>
-            new TransactionInstruction({
-              programId: new PublicKey(instruction.programId),
-              keys: instruction.keys.map((key) => ({
-                pubkey: new PublicKey(key.pubkey),
-                isSigner: key.isSigner,
-                isWritable: key.isWritable,
-              })),
-              data: Buffer.from(instruction.data, "hex"),
-            })
-        );
-
-        const tables = (
-          await Promise.all(
-            step.data.addressLookupTableAddresses.map(async (address) =>
-              (await connection.getAddressLookupTable(new PublicKey(address))).value
-            )
-          )
-        ).filter(Boolean) as AddressLookupTableAccount[];
-
-        const { blockhash } = await connection.getLatestBlockhash();
-        const message = new TransactionMessage({
-          payerKey: publicKey,
-          recentBlockhash: blockhash,
-          instructions,
-        }).compileToV0Message(tables);
-
-        const tx = new VersionedTransaction(message);
-        const signature = await sendTransaction(tx, connection);
-        setSig(signature);
-        setStatus(`Sent. Delivering ${destinationAsset.toUpperCase()}…`);
-
-        for (let i = 0; i < 40; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 3000));
-          const statusResponse = await fetch(
-            `/api/status?requestId=${relayQuote.requestId}`
-          );
-          const statusBody = await statusResponse.json();
-          if (statusBody.status === "success") {
-            setDone(true);
-            setStatus("Delivered");
-            break;
-          }
-          if (statusBody.status === "failure") {
-            setError("The transfer failed. Check the Relay dashboard for refund status.");
-            setStatus("");
-            break;
-          }
-          setStatus(`Status: ${statusBody.status ?? "pending"}`);
-        }
-        setPaying(false);
-        return;
-      }
-
-      if (!quote) return;
-      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
-      const tx = new Transaction({
+      const { blockhash, lastValidBlockHeight } =
+        await connection.getLatestBlockhash();
+      const transaction = new Transaction({
         feePayer: publicKey,
         blockhash,
         lastValidBlockHeight,
@@ -342,85 +237,135 @@ export default function PayLink({ to: t0 = "", usd: u0 = "", locked = false }: P
         SystemProgram.transfer({
           fromPubkey: publicKey,
           toPubkey: new PublicKey(to),
-          lamports: quote.lamports,
+          lamports: solQuote.lamports,
         })
       );
-      const signature = await sendTransaction(tx, connection);
-      setSig(signature);
+      const signature = await sendTransaction(transaction, connection);
+      setTxLink(`https://solscan.io/tx/${signature}`);
       setStatus("Confirming on Solana…");
-      const confirmation = await connection.confirmTransaction(
+      await connection.confirmTransaction(
         { signature, blockhash, lastValidBlockHeight },
         "confirmed"
       );
-      if (confirmation.value.err) {
-        throw new Error("The Solana network rejected the transaction");
-      }
       setDone(true);
       setStatus("");
-    } catch (e: unknown) {
-      setError(
-        friendly(e instanceof Error ? e.message : "Payment failed")
-      );
+    } catch (paymentError) {
+      setError(friendly(paymentError));
       setStatus("");
+    } finally {
+      setPaying(false);
     }
-    setPaying(false);
   }
 
-  if (locked && (!validTo || !validAmount)) {
+  async function connectEvmWallet() {
+    const ethereum = getEthereum();
+    if (!ethereum) {
+      setError(
+        "No EVM wallet found. Install MetaMask or turn on an Ethereum wallet."
+      );
+      return;
+    }
+
+    try {
+      const accounts = (await ethereum.request({
+        method: "eth_requestAccounts",
+      })) as string[];
+      if (!accounts[0] || !/^0x[a-fA-F0-9]{40}$/.test(accounts[0])) {
+        setError("Could not read an EVM wallet address.");
+        return;
+      }
+      setEvmAccount(accounts[0]);
+      localStorage.setItem("crosspayEvmAccount", accounts[0]);
+      window.dispatchEvent(new Event("crosspay:evm-account"));
+      setError("");
+    } catch (connectionError) {
+      setError(friendly(connectionError));
+    }
+  }
+
+  async function payEvmWallet() {
+    if (!evmQuote || paying) return;
+    const ethereum = getEthereum();
+    if (!ethereum) {
+      setError(
+        "No EVM wallet found. Install MetaMask or turn on an Ethereum wallet, or choose Send manually."
+      );
+      return;
+    }
+    if (
+      evmAsset === "usdc" &&
+      (!evmQuote.tx.data || evmQuote.tx.data === "0x")
+    ) {
+      setError("This USDC quote requires Manual payment.");
+      return;
+    }
+
+    setPaying(true);
+    try {
+      setError("");
+      setStatus("Approve the payment in your wallet…");
+      const accounts = (await ethereum.request({
+        method: "eth_requestAccounts",
+      })) as string[];
+      const chainHex = `0x${evmQuote.tx.chainId.toString(16)}`;
+      try {
+        await ethereum.request({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: chainHex }],
+        });
+      } catch (chainError) {
+        if ((chainError as { code?: number })?.code === 4902) {
+          throw new Error(`Add the ${networkName} network to your wallet.`);
+        }
+        throw chainError;
+      }
+      await ethereum.request({
+        method: "eth_sendTransaction",
+        params: [
+          {
+            from: accounts[0],
+            to: evmQuote.tx.to,
+            data: evmQuote.tx.data,
+            value: `0x${BigInt(evmQuote.tx.value).toString(16)}`,
+          },
+        ],
+      });
+      setStatus("Sent. Delivering SOL…");
+      setWatching(true);
+    } catch (paymentError) {
+      setError(friendly(paymentError));
+      setStatus("");
+    } finally {
+      setPaying(false);
+    }
+  }
+
+  if (locked && (!validTo || (amountLocked && !validAmount))) {
     return (
       <div className="rounded-3xl border border-line bg-surface p-6 text-center">
         <p className="font-semibold">This payment link isn&apos;t valid</p>
-        <p className="mt-1 text-sm text-muted">Ask the receiver to send you a new one.</p>
+        <p className="mt-1 text-sm text-muted">
+          Ask the receiver to send you a new one.
+        </p>
       </div>
     );
   }
 
   return (
     <div className="space-y-5 rounded-3xl border border-line bg-surface p-5 shadow-sm sm:p-6">
-      {locked ? (
-        <div className="space-y-4">
-          <div>
-            <p className="text-xs uppercase tracking-wide text-muted">You are paying</p>
-            <p className="mt-1 text-5xl font-semibold tracking-tight">${usd}</p>
-            <p className="mt-1 text-sm text-muted">The receiver gets this value in SOL</p>
-          </div>
-          <div className="rounded-2xl bg-surface2 p-4">
-            <p className="text-xs uppercase tracking-wide text-muted">To (Solana wallet)</p>
-            <p className="mt-1 break-all font-mono text-sm">{to}</p>
-          </div>
-          <p className="text-xs text-muted">
-            Check that this address belongs to the person you mean to pay. Payments can&apos;t be reversed.
-          </p>
-        </div>
-      ) : (
+      {!locked ? (
         <>
           <div className="space-y-2">
             <label className="text-xs uppercase tracking-wide text-muted">
               Wallet address
             </label>
             <input
-              className="w-full rounded-xl border border-line bg-transparent p-3 font-mono text-sm outline-none placeholder:text-muted focus:border-accent"
+              className="w-full rounded-xl border border-line bg-transparent p-3 font-mono text-sm outline-none placeholder:text-muted"
               placeholder="Paste a wallet address"
               value={to}
-              onChange={(e) => {
-                invalidateQuote();
-                const nextAddress = e.target.value.trim();
-                setTo(nextAddress);
-                if (isSolAddress(nextAddress)) {
-                  setDestinationAsset("");
-                  setDestinationNetwork("");
-                  setPayWith("solana");
-                } else if (isEvmAddress(nextAddress)) {
-                  setDestinationAsset("");
-                  setDestinationNetwork("");
-                  setPayWith("solana");
-                } else {
-                  setDestinationNetwork("");
-                  setDestinationAsset("");
-                }
-              }}
+              onChange={(event) => setTo(event.target.value.trim())}
             />
-            {to && addressKind === "unknown" && (
+            {to && !validTo && (
               <p className="text-xs text-red-500">
                 Enter a valid Solana or 0x wallet address
               </p>
@@ -434,333 +379,271 @@ export default function PayLink({ to: t0 = "", usd: u0 = "", locked = false }: P
             <div className="flex items-center gap-2">
               <span className="text-4xl font-semibold text-muted">$</span>
               <input
-                className="w-full bg-transparent text-5xl font-semibold outline-none placeholder:text-muted/40"
+                className="w-full bg-transparent text-5xl font-semibold outline-none"
                 type="number"
                 inputMode="decimal"
                 min="0"
                 step="any"
                 placeholder="0"
                 value={usd}
-                onChange={(e) => {
-                  invalidateQuote();
-                  setUsd(e.target.value);
-                }}
+                onChange={(event) => setUsd(event.target.value)}
               />
             </div>
+
             {badAmount && (
               <p className="text-xs text-red-500">
                 Enter an amount between ${MIN_USD} and ${MAX_USD}
               </p>
             )}
           </div>
-
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-xs uppercase tracking-wide text-muted">
-                Asset you want to send
-              </label>
-              <AssetSelect
-                value={destinationAsset}
-                onChange={(value) => {
-                  invalidateQuote();
-                  setDestinationAsset(value);
-                }}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-xs uppercase tracking-wide text-muted">Network</label>
-              <NetworkSelect
-                value={destinationNetwork}
-                allowedValues={
-                  addressKind === "solana"
-                    ? ["solana", "ethereum", "optimism", "polygon", "bnb", "avalanche", "linea"]
-                    : addressKind === "evm"
-                      ? ["base", "arbitrum", "ethereum", "optimism", "polygon", "bnb", "avalanche", "linea"]
-                      : ["solana", "base", "arbitrum", "ethereum", "optimism", "polygon", "bnb", "avalanche", "linea"]
-                }
-                onChange={(value) => {
-                  invalidateQuote();
-                  setDestinationNetwork(value);
-                  if (value === "solana") {
-                    setPayWith("solana");
-                  } else if (value === "base" || value === "arbitrum") {
-                    setPayWith(value);
-                  }
-                }}
-              />
-            </div>
-
-            {!locked && addressKind !== "unknown" && (
-              <div className="space-y-2">
-                <label className="text-xs uppercase tracking-wide text-muted">
-                  Pay with
-                </label>
-                <Segment
-                  value={directPayAsset}
-                  onChange={(value) => {
-                    invalidateQuote();
-                    setDirectPayAsset(value as "sol" | "usdc");
-                  }}
-                  options={[
-                    { value: "sol", label: "SOL" },
-                    { value: "usdc", label: "USDC" },
-                  ]}
-                />
-
-                {addressKind === "evm" &&
-                  (destinationNetwork === "base" ||
-                    destinationNetwork === "arbitrum") && (
-                    <>
-                      {!relayQuote && (
-                        <button
-                          type="button"
-                          onClick={getDirectRelayQuote}
-                          disabled={
-                            !readyForDirectQuote ||
-                            !publicKey ||
-                            quoting
-                          }
-                          className={primaryBtn}
-                        >
-                          {quoteButtonText}
-                        </button>
-                      )}
-
-                      {relayQuote && (
-                        <div className="space-y-3 rounded-2xl border border-line bg-surface2 p-4">
-                          <div className="flex justify-between text-sm">
-                            <span className="text-muted">Receiver gets</span>
-                            <strong>
-                              {relayQuote.receiverGets}{" "}
-                              {(relayQuote.asset || destinationAsset).toUpperCase()}
-                            </strong>
-                          </div>
-                          <div className="flex justify-between text-sm">
-                            <span className="text-muted">You pay</span>
-                            <strong>
-                              {relayQuote.solToPay.toFixed(5)}{" "}
-                              {directPayAsset.toUpperCase()}
-                            </strong>
-                          </div>
-                          <div className="flex justify-between text-sm">
-                            <span className="text-muted">Arrives in</span>
-                            <strong>about {relayQuote.timeEstimateSeconds}s</strong>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={pay}
-                            disabled={paying}
-                            className={primaryBtn}
-                          >
-                            {paying ? "Confirming in wallet…" : "Confirm payment"}
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  )}
-              </div>
-            )}
-          </div>
         </>
-      )}
+      ) : null}
 
-      {locked && (
-        <div className="space-y-2">
-          <label className="text-xs uppercase tracking-wide text-muted">Pay with</label>
-          <Segment
-            value={payWith}
-            onChange={(value) => {
-              invalidateQuote();
-              setPayWith(value);
-            }}
-            options={[
-              { value: "solana", label: "Solana" },
-              { value: "base", label: "Base" },
-              { value: "arbitrum", label: "Arbitrum" },
-            ]}
-          />
+      {locked && amountLocked && (
+        <div className="space-y-1">
+          <p className="text-xs uppercase tracking-wide text-muted">
+            Amount to pay
+          </p>
+          <p className="text-5xl font-semibold tracking-tight">${usd}</p>
         </div>
       )}
 
-      {payWith !== "solana" && validTo && validAmount && (
-        <div className="space-y-4 border-t border-line pt-5">
+      {locked && !amountLocked && (
+        <div className="space-y-2">
+          <label className="text-xs uppercase tracking-wide text-muted">
+            You pay (USD)
+          </label>
+          <div className="flex items-center gap-2">
+            <span className="text-4xl font-semibold text-muted">$</span>
+            <input
+              className="w-full bg-transparent text-5xl font-semibold outline-none"
+              type="number"
+              inputMode="decimal"
+              min="1"
+              max="100"
+              step="any"
+              placeholder="0"
+              value={usd}
+              onChange={(event) => setUsd(event.target.value)}
+            />
+          </div>
+          {badAmount && (
+            <p className="text-xs text-red-500">
+              Enter an amount between ${MIN_USD} and ${MAX_USD}
+            </p>
+          )}
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <label className="text-xs uppercase tracking-wide text-muted">
+          Pay from
+        </label>
+        <NetworkSelect
+          value={payWith}
+          onChange={setPayWith}
+          options={PAY_FROM_OPTIONS}
+          placeholder="Choose a network"
+        />
+      </div>
+
+      {isEvm && (
+        <div className="grid grid-cols-2 gap-3">
           <div className="space-y-2">
             <label className="text-xs uppercase tracking-wide text-muted">
               Pay with
             </label>
             <Segment
               value={evmAsset}
-              onChange={(value) => {
-                invalidateQuote();
-                setEvmAsset(value);
-              }}
+              onChange={setEvmAsset}
               options={[
+                { value: "eth", label: "ETH" },
                 { value: "usdc", label: "USDC" },
               ]}
             />
           </div>
-
           <div className="space-y-2">
             <label className="text-xs uppercase tracking-wide text-muted">
-              Refund address
+              Method
             </label>
-            <input
-              className="w-full rounded-xl border border-line bg-transparent p-3 font-mono text-sm outline-none placeholder:text-muted focus:border-accent"
-              placeholder="0x…"
-              value={refundAddress}
-              onChange={(e) => {
-                invalidateQuote();
-                setRefundAddress(e.target.value.trim());
-              }}
+            <Segment
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: "wallet", label: "Wallet" },
+                { value: "manual", label: "Manual" },
+              ]}
             />
-            {refundAddress && !validRefundAddress && (
-              <p className="text-xs text-red-500">Enter a valid 0x address</p>
-            )}
-            <p className="text-xs text-muted">
-              Use an address you control on {payWith === "base" ? "Base" : "Arbitrum"}.
-              If the payment cannot be completed, Relay refunds here.
-            </p>
           </div>
-
-          {!evmQuote && (
-            <button
-              type="button"
-              onClick={getEvmQuote}
-              disabled={!validRefundAddress || gettingEvmQuote}
-              className={primaryBtn}
-            >
-              {gettingEvmQuote ? "Preparing payment…" : "Get payment details"}
-            </button>
-          )}
-
-          {evmQuote && (() => {
-            const depositAddress = evmQuote.steps?.[0]?.depositAddress?.address;
-            const depositStep = evmQuote.steps?.[0]?.data;
-            if (!depositAddress) return null;
-
-            return (
-              <div className="space-y-4">
-                <div className="rounded-2xl border border-line bg-surface2 p-4 text-center">
-                  <p className="text-xs uppercase tracking-wide text-muted">
-                    Send exactly
-                  </p>
-                  <p className="mt-1 text-2xl font-semibold">
-                    {evmQuote.payAmount} {evmAsset.toUpperCase()}
-                  </p>
-                  <p className="mt-1 text-sm text-muted">
-                    on {payWith === "base" ? "Base" : "Arbitrum"}
-                  </p>
-                </div>
-
-                <div className="flex justify-center rounded-2xl bg-white p-4">
-                  <QRCodeSVG
-                    value={depositAddress}
-                    size={190}
-                    bgColor="#ffffff"
-                    fgColor="#000000"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <p className="text-xs uppercase tracking-wide text-muted">
-                    Deposit address
-                  </p>
-                  <p className="break-all rounded-xl bg-surface2 p-3 font-mono text-xs">
-                    {depositAddress}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => copyDepositAddress(depositAddress)}
-                    className="w-full rounded-xl border border-line p-3 text-sm font-semibold"
-                  >
-                    {copiedDeposit ? "Copied ✓" : "Copy deposit address"}
-                  </button>
-                </div>
-
-                {depositStep?.chainId && (
-                  <p className="text-xs text-muted">
-                    Network ID: {depositStep.chainId}
-                  </p>
-                )}
-                <p className="text-xs text-muted">
-                  Send only {evmAsset.toUpperCase()} on{" "}
-                  {payWith === "base" ? "Base" : "Arbitrum"} to this strict,
-                  single-use address.
-                </p>
-              </div>
-            );
-          })()}
         </div>
       )}
 
-      {payWith === "solana" && validTo && validAmount && (
-        <div className="space-y-4 border-t border-line pt-5">
-          {quoting && <p className="text-sm text-muted">Getting the latest SOL price…</p>}
+      {isEvm && mode === "wallet" && !evmAccount && (
+        <button onClick={connectEvmWallet} className={primaryBtn}>
+          Connect EVM wallet
+        </button>
+      )}
 
-          {!quote && !quoting && (
+      {isEvm && mode === "manual" && (
+        <div className="space-y-2">
+          <label className="text-xs uppercase tracking-wide text-muted">
+            Your refund address
+          </label>
+          <input
+            className="w-full rounded-xl border border-line bg-transparent p-3 font-mono text-sm outline-none"
+            placeholder="0x… on the same network"
+            value={refund}
+            onChange={(event) => setRefund(event.target.value.trim())}
+          />
+          {refund && !validRefund && (
+            <p className="text-xs text-red-500">
+              That isn&apos;t a valid 0x address
+            </p>
+          )}
+          <p className="text-xs text-muted">
+            If something goes wrong, funds are returned here minus a small network fee.
+            Use a wallet you control, not an exchange deposit address.
+          </p>
+        </div>
+      )}
+
+      {quoting && (
+        <p className="text-sm text-muted">Getting the latest quote…</p>
+      )}
+
+      {!isEvm && solQuote && (
+        <div className="space-y-4 border-t border-line pt-5">
+          <div>
+            <p className="text-xs uppercase tracking-wide text-muted">You pay</p>
+            <p className="text-3xl font-semibold">
+              {solQuote.solAmount.toFixed(5)} SOL
+            </p>
+          </div>
+          {!done && (
             <button
-              type="button"
-              onClick={getSolQuote}
+              onClick={paySolana}
+              disabled={!publicKey || paying}
               className={primaryBtn}
             >
-              Get SOL quote
+              {!publicKey
+                ? "Connect your wallet to pay"
+                : paying
+                  ? "Processing…"
+                  : "Pay"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {isEvm && evmQuote && (
+        <div className="space-y-4 border-t border-line pt-5">
+          <dl className="space-y-2 text-sm">
+            <div className="flex justify-between">
+              <dt className="text-muted">You pay</dt>
+              <dd>
+                {evmQuote.payAmount.toFixed(6)} {evmQuote.symbol} on {networkName}
+              </dd>
+            </div>
+            {evmQuote.overheadPct !== null && (
+              <div className="flex justify-between">
+                <dt className="text-muted">Cost above market</dt>
+                <dd>{evmQuote.overheadPct.toFixed(2)}%</dd>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <dt className="text-muted">Arrives in about</dt>
+              <dd>{evmQuote.timeEstimateSeconds}s</dd>
+            </div>
+          </dl>
+
+          {mode === "wallet" && !done && (
+            <button
+              onClick={payEvmWallet}
+              disabled={paying || watching}
+              className={primaryBtn}
+            >
+              {paying
+                ? "Processing…"
+                : watching
+                  ? "Delivering…"
+                  : "Pay with wallet"}
             </button>
           )}
 
-          {quote && (
-            <>
-              <div>
-                <p className="text-xs uppercase tracking-wide text-muted">You pay</p>
-                <p className="text-3xl font-semibold">{quote.solAmount.toFixed(5)} SOL</p>
+          {mode === "manual" && !done && (
+            <div className="space-y-4">
+              <div className="space-y-3 rounded-2xl bg-surface2 p-4">
+                <p className="text-xs uppercase tracking-wide text-muted">
+                  Send exactly this
+                </p>
+                <p className="text-2xl font-semibold">
+                  {evmQuote.manualAmount} {evmQuote.symbol}
+                </p>
+                <p className="text-sm text-muted">
+                  on {networkName}, to this address
+                </p>
+                <p className="break-all font-mono text-sm">
+                  {evmQuote.depositAddress}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => copyText(evmQuote.depositAddress, "address")}
+                    className={smallBtn}
+                  >
+                    {copied === "address" ? "Copied ✓" : "Copy address"}
+                  </button>
+                  <button
+                    onClick={() => copyText(evmQuote.manualAmount, "amount")}
+                    className={smallBtn}
+                  >
+                    {copied === "amount" ? "Copied ✓" : "Copy amount"}
+                  </button>
+                </div>
               </div>
-              <dl className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <dt className="text-muted">Price used</dt>
-                  <dd>1 SOL = ${quote.solPriceUsd.toFixed(2)}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted">Network fee</dt>
-                  <dd>about 0.000005 SOL</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted">Arrives in</dt>
-                  <dd>a few seconds</dd>
-                </div>
-              </dl>
+              <div className="flex justify-center rounded-2xl bg-white p-4">
+                <QRCodeSVG
+                  value={evmQuote.depositAddress}
+                  size={160}
+                  bgColor="#ffffff"
+                  fgColor="#000000"
+                />
+              </div>
+              <ul className="space-y-1 text-xs text-muted">
+                <li>
+                  • Send only {evmQuote.symbol} on {networkName}. Other assets or
+                  networks may be refunded or lost.
+                </li>
+                <li>• Send at least this amount.</li>
+                <li>• This address is for this payment only.</li>
+              </ul>
+            </div>
+          )}
 
-              {!done && (
-                <button onClick={pay} disabled={!publicKey || paying} className={primaryBtn}>
-                  {!publicKey
-                    ? "Connect your wallet to pay"
-                    : paying
-                    ? "Processing…"
-                    : "Confirm payment"}
-                </button>
-              )}
+          {watching && !done && (
+            <p className="text-center text-sm text-muted">
+              {mode === "manual" ? "Waiting for your deposit…" : "Delivering SOL…"}
+              {delivery && delivery !== "waiting" ? ` (${delivery})` : ""}
+            </p>
+          )}
+        </div>
+      )}
 
-              {status && !done && (
-                <p className="text-center text-sm text-muted">{status}</p>
-              )}
+      {status && !done && (
+        <p className="text-center text-sm text-muted">{status}</p>
+      )}
 
-              {done && (
-                <div className="space-y-2 rounded-xl bg-accent/15 p-4 text-center">
-                  <p className="text-lg font-semibold">Payment delivered ✓</p>
-                  {sig && (
-                    <a
-                      className="text-sm text-muted underline"
-                      href={`https://solscan.io/tx/${sig}`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      View on Solscan
-                    </a>
-                  )}
-                </div>
-              )}
-
-              <p className="text-center text-xs text-muted">Price data by CoinGecko API</p>
-            </>
+      {done && (
+        <div className="space-y-2 rounded-xl bg-accent/15 p-4 text-center">
+          <p className="text-lg font-semibold">Payment delivered ✓</p>
+          {txLink && (
+            <a
+              className="text-sm text-muted underline"
+              href={txLink}
+              target="_blank"
+              rel="noreferrer"
+            >
+              View on Solscan
+            </a>
           )}
         </div>
       )}
