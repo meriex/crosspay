@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import Segment from "./segment";
 import { useWallet } from "@solana/wallet-adapter-react";
@@ -9,6 +9,9 @@ import {
   MIN_USD,
 } from "../../lib/config";
 import { isSolAddress } from "../../lib/solana";
+import { currencySymbol, inputAmountFromUsd, usdAmountFromInput } from "../../lib/currency";
+import { useCurrencyRate } from "../hooks/useCurrencyRate";
+import CoinGeckoCredit from "./CoinGeckoCredit";
 
 const NETWORKS = [
   { value: "solana", label: "Solana" },
@@ -26,8 +29,11 @@ export default function ReceiveCard() {
   const [usd, setUsd] = useState("");
   const [receiveAsset, setReceiveAsset] = useState("sol");
   const [description, setDescription] = useState("");
+  const [descriptionOpen, setDescriptionOpen] = useState(false);
   const [currency, setCurrency] = useState("usd");
-  const [currencyPrice, setCurrencyPrice] = useState<number | null>(null);
+  const [amountInputOverride, setAmountInputOverride] = useState<string | null>(null);
+  const exchangeRate = useCurrencyRate(currency);
+  const amountInput = amountInputOverride ?? inputAmountFromUsd(usd, exchangeRate);
   const [link, setLink] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -43,10 +49,11 @@ export default function ReceiveCard() {
   const amount = Number(usd);
   const fixed = amountMode === "fixed";
   const validAmount =
-    !fixed || (amount >= MIN_USD && amount <= MAX_USD);
+    !fixed || (exchangeRate !== null && amount >= MIN_USD && amount <= MAX_USD);
   const badAmount =
     fixed && usd !== "" && !(amount >= MIN_USD && amount <= MAX_USD);
   const canCreate = validAddress && validAmount && (!fixed || usd !== "");
+  const walletReady = validAddress;
   const createButtonText =
     !validAddress
       ? addressMode === "custom"
@@ -57,7 +64,7 @@ export default function ReceiveCard() {
       : fixed && usd === ""
         ? "Enter an amount"
         : fixed && !validAmount
-          ? `Enter $${MIN_USD}–$${MAX_USD}`
+          ? "Enter an amount within the allowed range"
           : "Create payment link";
 
   function create() {
@@ -67,7 +74,11 @@ export default function ReceiveCard() {
       receive: receiveAsset,
     });
     if (description.trim()) params.set("description", description.trim());
-    if (fixed) params.set("amount", usd);
+    if (fixed) {
+      params.set("amount", usd);
+      params.set("requestCurrency", currency);
+      params.set("requestAmount", String(Number(amountInput)));
+    }
     if (isEvm) params.set("asset", asset);
     setLink(`${window.location.origin}/pay?${params}`);
     setCopied(false);
@@ -78,23 +89,6 @@ export default function ReceiveCard() {
     setCopied(true);
   }
 
-  useEffect(() => {
-    let cancelled = false;
-    async function fetchCurrency() {
-      try {
-        const response = await fetch(`/api/price?currency=${currency}`);
-        const data = await response.json();
-        if (!cancelled) setCurrencyPrice(Number(data.price) || null);
-      } catch {
-        if (!cancelled) setCurrencyPrice(null);
-      }
-    }
-    void fetchCurrency();
-    return () => {
-      cancelled = true;
-    };
-  }, [currency]);
-
   return (
     <>
       <div className="space-y-5 rounded-3xl border border-line bg-surface p-5 shadow-sm sm:p-6">
@@ -103,11 +97,7 @@ export default function ReceiveCard() {
             <label className="text-xs uppercase tracking-wide text-muted">Get paid on</label>
             <Segment value={net} onChange={setNet} options={NETWORKS} />
           </div>
-        ) : (
-          <div className="rounded-xl bg-surface2 p-3 text-sm text-muted">
-            You get paid in SOL, on Solana.
-          </div>
-        )}
+        ) : null}
 
         <div className="space-y-2">
           <label className="text-xs uppercase tracking-wide text-muted">
@@ -116,25 +106,37 @@ export default function ReceiveCard() {
 
           {!isEvm && connected && publicKey ? (
             <>
-              <Segment
-                value={addressMode}
-                onChange={setAddressMode}
-                options={[
-                  { value: "connected", label: "Use connected wallet" },
-                  { value: "custom", label: "Enter another address" },
-                ]}
-              />
               {addressMode === "connected" ? (
-                <p className="break-all rounded-xl bg-surface2 p-3 font-mono text-xs text-muted">
-                  {publicKey.toBase58()}
-                </p>
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-surface2 p-3">
+                  <p className="font-mono text-sm">
+                    {publicKey.toBase58().slice(0, 4)}…
+                    {publicKey.toBase58().slice(-4)}
+                    {" "}✓
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setAddressMode("custom")}
+                    className="text-xs font-semibold underline"
+                  >
+                    Change
+                  </button>
+                </div>
               ) : (
-                <input
-                  className="w-full rounded-xl border border-line bg-transparent p-3 font-mono text-sm outline-none placeholder:text-muted focus:border-accent"
-                  placeholder="Paste a Solana address"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value.trim())}
-                />
+                <div className="space-y-2">
+                  <input
+                    className="w-full rounded-xl border border-line bg-transparent p-3 font-mono text-sm outline-none placeholder:text-muted focus:border-accent"
+                    placeholder="Paste a Solana address"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value.trim())}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setAddressMode("connected")}
+                    className="text-xs font-semibold text-muted underline"
+                  >
+                    Use connected wallet
+                  </button>
+                </div>
               )}
             </>
           ) : (
@@ -149,6 +151,12 @@ export default function ReceiveCard() {
           {addressMode === "custom" && address && !validAddress && (
             <p className="text-xs text-red-500">
               That isn&apos;t a valid {isEvm ? "0x" : "Solana"} address
+            </p>
+          )}
+          {walletReady && (
+            <p className="flex items-center gap-2 text-xs text-muted">
+              <span className="h-2 w-2 rounded-full bg-accent" />
+              Wallet ready
             </p>
           )}
         </div>
@@ -169,7 +177,7 @@ export default function ReceiveCard() {
           </div>
         )}
 
-        {!isEvm && (
+        {walletReady && !isEvm && (
           <div className="space-y-2">
             <label className="text-xs uppercase tracking-wide text-muted">
               You receive
@@ -185,38 +193,53 @@ export default function ReceiveCard() {
           </div>
         )}
 
-        <div className="space-y-2">
-          <label className="text-xs uppercase tracking-wide text-muted">
-            Description <span className="normal-case text-muted">(optional)</span>
-          </label>
-          <input
-            className="w-full rounded-xl border border-line bg-transparent p-3 text-sm outline-none placeholder:text-muted"
-            placeholder="e.g. Dinner, invoice, or donation"
-            value={description}
-            maxLength={120}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-        </div>
+        {walletReady && (
+          <>
+            <div className="space-y-2">
+              <label className="text-xs uppercase tracking-wide text-muted">Amount</label>
+              <Segment
+                value={amountMode}
+                onChange={setAmountMode}
+                options={[
+                  { value: "fixed", label: "Set amount" },
+                  { value: "open", label: "Sender’s choice" },
+                ]}
+              />
+            </div>
 
-        <div className="space-y-2">
-          <label className="text-xs uppercase tracking-wide text-muted">Amount</label>
-          <Segment
-            value={amountMode}
-            onChange={setAmountMode}
-            options={[
-              { value: "fixed", label: "Set amount" },
-              { value: "open", label: "Sender chooses" },
-            ]}
-          />
-        </div>
+            <button
+              type="button"
+              onClick={() => setDescriptionOpen((open) => !open)}
+              className="flex w-full items-center justify-between text-left"
+              aria-expanded={descriptionOpen}
+            >
+              <span className="text-xs uppercase tracking-wide text-muted">
+                Description <span className="normal-case">(optional)</span>
+              </span>
+              <span className="text-sm text-muted">{descriptionOpen ? "−" : "+"}</span>
+            </button>
+
+            {descriptionOpen && (
+              <input
+                className="w-full rounded-xl border border-line bg-transparent p-3 text-sm outline-none placeholder:text-muted"
+                placeholder=""
+                value={description}
+                maxLength={120}
+                onChange={(event) => setDescription(event.target.value)}
+              />
+            )}
+          </>
+        )}
 
         {fixed ? (
           <div className="space-y-2">
             <label className="text-xs uppercase tracking-wide text-muted">
-              You request (USD)
+              You request ({currency.toUpperCase()})
             </label>
             <div className="flex items-center gap-2">
-              <span className="text-4xl font-semibold text-muted">$</span>
+              <span className="text-4xl font-semibold text-muted">
+                {currencySymbol(currency)}
+              </span>
               <input
                 className="min-w-0 flex-1 bg-transparent text-5xl font-semibold outline-none placeholder:text-muted/40"
                 type="number"
@@ -224,12 +247,21 @@ export default function ReceiveCard() {
                 min="0"
                 step="any"
                 placeholder="0"
-                value={usd}
-                onChange={(e) => setUsd(e.target.value)}
+                value={amountInput}
+                disabled={exchangeRate === null}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setAmountInputOverride(value);
+                  setUsd(usdAmountFromInput(value, exchangeRate));
+                }}
+                onBlur={() => setAmountInputOverride(null)}
               />
               <select
                 value={currency}
-                onChange={(event) => setCurrency(event.target.value)}
+                onChange={(event) => {
+                  setAmountInputOverride(null);
+                  setCurrency(event.target.value);
+                }}
                 className="rounded-xl border border-line bg-surface p-2 text-sm outline-none"
                 aria-label="Local currency"
               >
@@ -241,7 +273,7 @@ export default function ReceiveCard() {
             </div>
             {badAmount && (
               <p className="text-xs text-red-500">
-                Enter an amount between ${MIN_USD} and ${MAX_USD}
+                Enter an amount within the allowed range
               </p>
             )}
             <p className="text-xs text-muted">
@@ -249,18 +281,20 @@ export default function ReceiveCard() {
                 ? `You'll receive this value as ${asset.toUpperCase()} on ${netLabel}.`
                 : `You'll receive this value in ${receiveAsset.toUpperCase()}.`}
             </p>
-            {currency !== "usd" && validAmount && currencyPrice && (
-              <p className="text-xs text-muted">
-                About {currency.toUpperCase()}{" "}
-                {(amount * currencyPrice).toLocaleString(undefined, {
-                  maximumFractionDigits: 2,
-                })}
-              </p>
+            {currency !== "usd" && usd !== "" && (
+              <>
+                <p className="text-xs text-muted">
+                  {exchangeRate === null
+                    ? "Loading exchange rate…"
+                    : `Estimated USD equivalent: $${amount.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+                </p>
+                {exchangeRate !== null && <CoinGeckoCredit />}
+              </>
             )}
           </div>
         ) : (
           <p className="rounded-xl bg-surface2 p-3 text-sm text-muted">
-            The sender picks how much to pay (${MIN_USD}–${MAX_USD}). You receive that value in {receiveAsset.toUpperCase()}.
+            The sender picks how much to pay. You receive that value in {receiveAsset.toUpperCase()}.
           </p>
         )}
 

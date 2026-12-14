@@ -121,12 +121,14 @@ export async function GET(req: NextRequest) {
   const manualAmount = (Number(manualRaw) / 10 ** decimals).toFixed(6);
   const payAmount = Number(d.currencyIn.amountFormatted);
   const paidUsd = pay === "eth" ? payAmount * ethPrice : payAmount;
-  const overheadPct = paidUsd ? ((paidUsd - usd) / paidUsd) * 100 : null;
+  const overheadPct = usd > 0 ? ((paidUsd - usd) / usd) * 100 : null;
 
   return NextResponse.json({
     symbol: d.currencyIn.currency.symbol,
     payAmount,
     manualAmount,
+    receive,
+    receiverAmount: Number(d.currencyOut.amountFormatted),
     receiverSol: Number(d.currencyOut.amountFormatted),
     overheadPct,
     timeEstimateSeconds: d.timeEstimate,

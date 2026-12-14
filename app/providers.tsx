@@ -53,22 +53,6 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       : underlyingError && underlyingError !== error.message
         ? `${error.message}: ${underlyingError}`
         : error.message || "Unexpected wallet connection error";
-
-    console.warn("Wallet connection diagnostic:", {
-      name: error.name,
-      message: error.message,
-      rawErrorType: typeof rawError,
-      rawErrorString,
-      rawErrorOwnKeys:
-        rawError && typeof rawError === "object"
-          ? Object.keys(rawError)
-          : [],
-      underlyingName: underlying?.name,
-      underlyingMessage: underlying?.message,
-      underlyingCode: underlying?.code,
-      underlyingError:
-        underlying instanceof Error ? underlying.toString() : rawErrorString,
-    });
     setWalletError(message);
   }
 

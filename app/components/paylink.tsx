@@ -3,25 +3,69 @@
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useWallet, useConnection } from "@solana/wallet-adapter-react";
-import { PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import {
+  AddressLookupTableAccount,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+  TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
+} from "@solana/web3.js";
+import { Buffer } from "buffer";
 import Segment from "./segment";
 import NetworkSelect from "./NetworkSelect";
 import { PAY_FROM_OPTIONS } from "../../lib/chains";
 import { MAX_USD, MIN_USD } from "../../lib/config";
 import { isEvmAddress, isSolAddress } from "../../lib/solana";
+import CoinGeckoCredit from "./CoinGeckoCredit";
+import {
+  FIAT_CURRENCIES,
+  currencySymbol,
+  inputAmountFromUsd,
+  usdAmountFromInput,
+} from "../../lib/currency";
+import { useCurrencyRate } from "../hooks/useCurrencyRate";
 
-type Props = { to?: string; usd?: string; locked?: boolean };
+type Props = {
+  to?: string;
+  usd?: string;
+  requestAmount?: string;
+  requestCurrency?: string;
+  locked?: boolean;
+  receiveAsset?: string;
+  description?: string;
+};
 
 type SolQuote = {
   solPriceUsd: number;
   solAmount: number;
   lamports: number;
+  receive?: "sol" | "usdc";
+  usdcAmount?: number;
+  solToPay?: number;
+  steps?: Array<{
+    data?: {
+      instructions?: Array<{
+        programId: string;
+        keys: Array<{
+          pubkey: string;
+          isSigner: boolean;
+          isWritable: boolean;
+        }>;
+        data: string;
+      }>;
+      addressLookupTableAddresses?: string[];
+    };
+  }>;
 };
 
 type EvmQuote = {
   symbol: string;
   payAmount: number;
   manualAmount: string;
+  receive?: "sol" | "usdc";
+  receiverAmount?: number;
   receiverSol: number;
   overheadPct: number | null;
   timeEstimateSeconds: number;
@@ -68,13 +112,20 @@ function friendly(error: unknown) {
 export default function PayLink({
   to: toInitial = "",
   usd: usdInitial = "",
+  requestAmount = "",
+  requestCurrency = "usd",
   locked = false,
+  receiveAsset: receiveAssetInitial = "sol",
+  description = "",
 }: Props) {
   const { publicKey, sendTransaction } = useWallet();
   const { connection } = useConnection();
 
   const [to, setTo] = useState(toInitial);
   const [usd, setUsd] = useState(usdInitial);
+  const [receiveAsset] = useState(
+    receiveAssetInitial === "usdc" ? "usdc" : "sol"
+  );
   const [payWith, setPayWith] = useState("");
   const [evmAsset, setEvmAsset] = useState("eth");
   const [mode, setMode] = useState("wallet");
@@ -97,6 +148,16 @@ export default function PayLink({
     };
   }, []);
 
+  const initialCurrency = FIAT_CURRENCIES.includes(
+    requestCurrency as (typeof FIAT_CURRENCIES)[number]
+  )
+    ? requestCurrency
+    : "usd";
+  const [currency, setCurrency] = useState(initialCurrency);
+  const [amountInputOverride, setAmountInputOverride] = useState<string | null>(null);
+  const exchangeRate = useCurrencyRate(currency);
+  const amountInput = amountInputOverride ?? inputAmountFromUsd(usd, exchangeRate);
+
   const [solQuote, setSolQuote] = useState<SolQuote | null>(null);
   const [evmQuote, setEvmQuote] = useState<EvmQuote | null>(null);
   const [quoting, setQuoting] = useState(false);
@@ -113,7 +174,7 @@ export default function PayLink({
   const validSolTo = isSolAddress(to);
   const amountLocked = locked && usdInitial !== "";
   const amountNum = Number(usd);
-  const validAmount = amountNum >= MIN_USD && amountNum <= MAX_USD;
+  const validAmount = amountNum >= MIN_USD && amountNum <= MAX_USD && (amountLocked || exchangeRate !== null);
   const badAmount = usd !== "" && !validAmount;
   const validRefund = /^0x[a-fA-F0-9]{40}$/.test(refund);
   const networkName = payWith === "base" ? "Base" : "Arbitrum";
@@ -131,6 +192,9 @@ export default function PayLink({
 
     if (!payWith || !validTo || !validAmount) return;
     if (payWith === "solana" && !validSolTo) return;
+    // Relay needs the payer's Solana address to build a same-chain USDC quote.
+    // Wait for wallet connection instead of making a request that must fail.
+    if (payWith === "solana" && receiveAsset === "usdc" && !publicKey) return;
     if (isEvm && mode === "manual" && !validRefund) return;
     if (isEvm && mode === "wallet" && !evmAccount) return;
 
@@ -144,9 +208,15 @@ export default function PayLink({
               usd: String(amountNum),
               from: payWith,
               pay: evmAsset,
+              receive: receiveAsset,
               refund: mode === "wallet" ? evmAccount : refund,
             })}`
-          : `/api/sol-quote?usd=${amountNum}`;
+          : `/api/sol-quote?${new URLSearchParams({
+              usd: String(amountNum),
+              receive: receiveAsset,
+              user: publicKey?.toBase58() ?? "",
+              recipient: to,
+            })}`;
         const response = await fetch(url);
         const data = await response.json();
         if (cancelled) return;
@@ -170,7 +240,17 @@ export default function PayLink({
       setQuoting(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [to, usd, payWith, evmAsset, mode, refund, evmAccount]);
+  }, [
+    to,
+    usd,
+    payWith,
+    evmAsset,
+    mode,
+    refund,
+    evmAccount,
+    receiveAsset,
+    publicKey,
+  ]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
@@ -227,6 +307,41 @@ export default function PayLink({
     try {
       setError("");
       setStatus("Approve the payment in your wallet…");
+      if (solQuote.receive === "usdc" && solQuote.steps?.[0]?.data) {
+        const step = solQuote.steps[0];
+        const instructions = (step.data?.instructions ?? []).map(
+          (instruction) =>
+            new TransactionInstruction({
+              programId: new PublicKey(instruction.programId),
+              keys: instruction.keys.map((key) => ({
+                pubkey: new PublicKey(key.pubkey),
+                isSigner: key.isSigner,
+                isWritable: key.isWritable,
+              })),
+              data: Buffer.from(instruction.data, "hex"),
+            })
+        );
+        const tables = (
+          await Promise.all(
+            (step.data?.addressLookupTableAddresses ?? []).map(async (address) =>
+              (await connection.getAddressLookupTable(new PublicKey(address))).value
+            )
+          )
+        ).filter(Boolean) as AddressLookupTableAccount[];
+        const { blockhash } = await connection.getLatestBlockhash();
+        const message = new TransactionMessage({
+          payerKey: publicKey,
+          recentBlockhash: blockhash,
+          instructions,
+        }).compileToV0Message(tables);
+        const tx = new VersionedTransaction(message);
+        await sendTransaction(tx, connection);
+        setStatus("USDC sent. Confirming on Solana…");
+        setDone(true);
+        setStatus("Delivered");
+        setPaying(false);
+        return;
+      }
       const { blockhash, lastValidBlockHeight } =
         await connection.getLatestBlockhash();
       const transaction = new Transaction({
@@ -374,10 +489,12 @@ export default function PayLink({
 
           <div className="space-y-2">
             <label className="text-xs uppercase tracking-wide text-muted">
-              They receive (USD value)
+              They receive ({currency.toUpperCase()} value)
             </label>
             <div className="flex items-center gap-2">
-              <span className="text-4xl font-semibold text-muted">$</span>
+              <span className="text-4xl font-semibold text-muted">
+                {currencySymbol(currency)}
+              </span>
               <input
                 className="w-full bg-transparent text-5xl font-semibold outline-none"
                 type="number"
@@ -385,14 +502,20 @@ export default function PayLink({
                 min="0"
                 step="any"
                 placeholder="0"
-                value={usd}
-                onChange={(event) => setUsd(event.target.value)}
+                value={amountInput}
+                disabled={exchangeRate === null}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setAmountInputOverride(value);
+                  setUsd(usdAmountFromInput(value, exchangeRate));
+                }}
+                onBlur={() => setAmountInputOverride(null)}
               />
             </div>
 
             {badAmount && (
               <p className="text-xs text-red-500">
-                Enter an amount between ${MIN_USD} and ${MAX_USD}
+                Enter an amount within the allowed range
               </p>
             )}
           </div>
@@ -404,17 +527,42 @@ export default function PayLink({
           <p className="text-xs uppercase tracking-wide text-muted">
             Amount to pay
           </p>
-          <p className="text-5xl font-semibold tracking-tight">${usd}</p>
+          <p className="text-5xl font-semibold tracking-tight">
+            {currencySymbol(currency)}{" "}
+            {currency === requestCurrency && requestAmount
+              ? requestAmount
+              : amountInput || (exchangeRate === null ? "Loading rate…" : usd)}
+          </p>
+          {requestAmount && currency !== requestCurrency && (
+            <p className="text-sm text-muted">
+              Receiver requested {requestCurrency.toUpperCase()} {requestAmount} (about ${usd} USD at request time)
+            </p>
+          )}
+          {requestCurrency !== "usd" && currency === requestCurrency && (
+            <p className="text-sm text-muted">About ${usd} USD at request time</p>
+          )}
+          <p className="text-sm text-muted">
+            Receiver gets {receiveAsset.toUpperCase()}
+          </p>
+        </div>
+      )}
+
+      {locked && description && (
+        <div className="rounded-xl bg-surface2 p-3">
+          <p className="text-xs uppercase tracking-wide text-muted">For</p>
+          <p className="mt-1 text-sm">{description}</p>
         </div>
       )}
 
       {locked && !amountLocked && (
         <div className="space-y-2">
           <label className="text-xs uppercase tracking-wide text-muted">
-            You pay (USD)
+            You pay ({currency.toUpperCase()})
           </label>
           <div className="flex items-center gap-2">
-            <span className="text-4xl font-semibold text-muted">$</span>
+            <span className="text-4xl font-semibold text-muted">
+              {currencySymbol(currency)}
+            </span>
             <input
               className="w-full bg-transparent text-5xl font-semibold outline-none"
               type="number"
@@ -423,17 +571,54 @@ export default function PayLink({
               max="100"
               step="any"
               placeholder="0"
-              value={usd}
-              onChange={(event) => setUsd(event.target.value)}
+              value={amountInput}
+              disabled={exchangeRate === null}
+              onChange={(event) => {
+                const value = event.target.value;
+                setAmountInputOverride(value);
+                setUsd(usdAmountFromInput(value, exchangeRate));
+              }}
+              onBlur={() => setAmountInputOverride(null)}
             />
           </div>
           {badAmount && (
             <p className="text-xs text-red-500">
-              Enter an amount between ${MIN_USD} and ${MAX_USD}
+              Enter an amount within the allowed range
             </p>
           )}
         </div>
       )}
+
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted">
+          {currency === "usd"
+            ? usd === "" ? "Enter an amount in USD" : "Quote uses USD value"
+            : amountNum === 0
+              ? "Enter an amount to see its USD equivalent"
+              : exchangeRate === null
+              ? "Loading exchange rate…"
+              : `Estimated USD equivalent: $${amountNum.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+        </p>
+        <select
+          value={currency}
+          onChange={(event) => {
+            setAmountInputOverride(null);
+            setCurrency(event.target.value);
+          }}
+          className="rounded-xl border border-line bg-surface p-2 text-sm outline-none"
+          aria-label="Local currency"
+        >
+          <option value="usd">USD</option>
+          <option value="eur">EUR</option>
+          <option value="gbp">GBP</option>
+          <option value="ngn">NGN</option>
+        </select>
+      </div>
+      {!solQuote &&
+        !evmQuote &&
+        currency !== "usd" &&
+        amountNum > 0 &&
+        exchangeRate !== null && <CoinGeckoCredit />}
 
       <div className="space-y-2">
         <label className="text-xs uppercase tracking-wide text-muted">
@@ -511,13 +696,26 @@ export default function PayLink({
         <p className="text-sm text-muted">Getting the latest quote…</p>
       )}
 
+      {payWith === "solana" && receiveAsset === "usdc" && !publicKey && (
+        <p className="text-sm text-muted">
+          Connect your Solana wallet to get a USDC quote.
+        </p>
+      )}
+
       {!isEvm && solQuote && (
         <div className="space-y-4 border-t border-line pt-5">
           <div>
             <p className="text-xs uppercase tracking-wide text-muted">You pay</p>
             <p className="text-3xl font-semibold">
-              {solQuote.solAmount.toFixed(5)} SOL
+              {receiveAsset === "usdc"
+                ? `${solQuote.solToPay?.toFixed(5) ?? solQuote.solAmount.toFixed(5)} SOL`
+                : `${solQuote.solAmount.toFixed(5)} SOL`}
             </p>
+            {receiveAsset === "usdc" && (
+              <p className="mt-1 text-sm text-muted">
+                Receiver gets {solQuote.usdcAmount?.toFixed(2) ?? "0.00"} USDC
+              </p>
+            )}
           </div>
           {!done && (
             <button
@@ -532,12 +730,22 @@ export default function PayLink({
                   : "Pay"}
             </button>
           )}
+          <CoinGeckoCredit />
         </div>
       )}
 
       {isEvm && evmQuote && (
         <div className="space-y-4 border-t border-line pt-5">
           <dl className="space-y-2 text-sm">
+            <div className="flex justify-between">
+              <dt className="text-muted">Receiver gets</dt>
+              <dd>
+                {(evmQuote.receiverAmount ?? evmQuote.receiverSol).toFixed(
+                  evmQuote.receive === "usdc" ? 2 : 6
+                )}{" "}
+                {(evmQuote.receive ?? "sol").toUpperCase()}
+              </dd>
+            </div>
             <div className="flex justify-between">
               <dt className="text-muted">You pay</dt>
               <dd>
@@ -555,6 +763,7 @@ export default function PayLink({
               <dd>{evmQuote.timeEstimateSeconds}s</dd>
             </div>
           </dl>
+          <CoinGeckoCredit />
 
           {mode === "wallet" && !done && (
             <button

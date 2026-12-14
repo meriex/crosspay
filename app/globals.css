@@ -58,3 +58,9 @@ body {
   background: var(--accent) !important;
   opacity: 0.9;
 }
+
+.wallet-adapter-button,
+.wallet-adapter-button-trigger {
+  color: var(--accent-fg) !important;
+  opacity: 1 !important;
+}

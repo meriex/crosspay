@@ -14,9 +14,16 @@ import {
 import Segment from "./segment";
 import NetworkSelect from "./NetworkSelect";
 import AssetSelect from "./AssetSelect";
+import CoinGeckoCredit from "./CoinGeckoCredit";
 import { ACTIVE_CHAINS, chainLabel } from "../../lib/chains";
 import { MAX_USD, MIN_USD } from "../../lib/config";
 import { isEvmAddress, isSolAddress } from "../../lib/solana";
+import {
+  currencySymbol,
+  inputAmountFromUsd,
+  usdAmountFromInput,
+} from "../../lib/currency";
+import { useCurrencyRate } from "../hooks/useCurrencyRate";
 
 function hexToBytes(hex: string) {
   return Buffer.from(hex, "hex");
@@ -60,7 +67,8 @@ export default function PayCard({
   type RelayQuote = {
     asset: string;
     receiverGets: number;
-    solToPay: number;
+    amountToPay: number;
+    payAsset: "sol" | "usdc";
     overheadPct: number;
     timeEstimateSeconds: number;
     requestId: string;
@@ -79,6 +87,10 @@ export default function PayCard({
   const [status, setStatus] = useState("");
   const [sig, setSig] = useState("");
   const [done, setDone] = useState(false);
+  const [currency, setCurrency] = useState("usd");
+  const [amountInputOverride, setAmountInputOverride] = useState<string | null>(null);
+  const exchangeRate = useCurrencyRate(currency);
+  const amountInput = amountInputOverride ?? inputAmountFromUsd(usd, exchangeRate);
 
   const validRecipient = isSolAddress(recipient) || isEvmAddress(recipient);
   const addressKind = isSolAddress(recipient)
@@ -87,12 +99,12 @@ export default function PayCard({
       ? "evm"
       : "unknown";
   const validAmount =
-    Number(usd) >= MIN_USD && Number(usd) <= MAX_USD;
+    exchangeRate !== null && Number(usd) >= MIN_USD && Number(usd) <= MAX_USD;
   const validAsset =
     addressKind === "solana"
       ? asset === "sol"
       : asset === "eth" || asset === "usdc";
-  const overMax = Number(usd) > MAX_USD;
+  const overMax = exchangeRate !== null && Number(usd) > MAX_USD;
   const validChain = ACTIVE_CHAINS.includes(chain);
   const linkChainOk = ACTIVE_CHAINS.includes(c0);
 
@@ -129,7 +141,8 @@ export default function PayCard({
       setQuote({
         asset: "sol",
         receiverGets: data.solAmount,
-        solToPay: data.solAmount,
+        amountToPay: data.solAmount,
+        payAsset: "sol",
         overheadPct: 0,
         timeEstimateSeconds: 1,
         requestId: "",
@@ -170,7 +183,7 @@ export default function PayCard({
           SystemProgram.transfer({
             fromPubkey: publicKey,
             toPubkey: new PublicKey(recipient),
-            lamports: Math.ceil(quote.solToPay * 1e9),
+            lamports: Math.ceil(quote.amountToPay * 1e9),
           })
         );
         const signature = await sendTransaction(transaction, connection);
@@ -314,10 +327,12 @@ export default function PayCard({
 
           <div className="space-y-2">
             <label className="text-xs uppercase tracking-wide text-muted">
-              They receive (USD value)
+              They receive ({currency.toUpperCase()} value)
             </label>
             <div className="flex items-center gap-2">
-              <span className="text-4xl font-semibold text-muted">$</span>
+              <span className="text-4xl font-semibold text-muted">
+                {currencySymbol(currency)}
+              </span>
               <input
                 className="w-full bg-transparent text-5xl font-semibold outline-none"
                 type="number"
@@ -325,40 +340,59 @@ export default function PayCard({
                 min="0"
                 step="any"
                 placeholder="0"
-                value={usd}
+                value={amountInput}
+                disabled={exchangeRate === null}
                 onChange={(e) => {
                   invalidateQuote();
-                  setUsd(e.target.value);
+                  const value = e.target.value;
+                  setAmountInputOverride(value);
+                  setUsd(usdAmountFromInput(value, exchangeRate));
                 }}
+                onBlur={() => setAmountInputOverride(null)}
               />
             </div>
             {overMax && (
               <p className="text-xs text-red-500">
-                Maximum payment is ${MAX_USD} for now
+                Maximum payment is ${MAX_USD}
               </p>
+            )}
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs text-muted">
+                {currency === "usd"
+                  ? usd === "" ? "Enter an amount in USD" : "Quote uses USD value"
+                  : usd === ""
+                    ? "Enter an amount to see its USD equivalent"
+                    : exchangeRate === null
+                    ? "Loading exchange rate…"
+                    : `Estimated USD equivalent: $${Number(usd).toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+              </p>
+              <select
+                value={currency}
+                onChange={(event) => {
+                  setAmountInputOverride(null);
+                  setCurrency(event.target.value);
+                }}
+                className="rounded-xl border border-line bg-surface p-2 text-sm outline-none"
+                aria-label="Local currency"
+              >
+                <option value="usd">USD</option>
+                <option value="eur">EUR</option>
+                <option value="gbp">GBP</option>
+                <option value="ngn">NGN</option>
+              </select>
+            </div>
+            {currency !== "usd" && Number(usd) > 0 && exchangeRate !== null && (
+              <CoinGeckoCredit />
             )}
           </div>
 
           {addressKind !== "unknown" && (
             <div className="space-y-4">
-              {addressKind === "evm" && (
-                <div className="space-y-2">
-                  <label className="text-xs uppercase tracking-wide text-muted">
-                    Asset you want to send
-                  </label>
-                  <AssetSelect
-                    value={asset}
-                    onChange={(value) => {
-                      invalidateQuote();
-                      setAsset(value);
-                    }}
-                  />
-                </div>
-              )}
-
               {addressKind === "evm" ? (
                 <div className="space-y-2">
-                  <label className="text-xs uppercase tracking-wide text-muted">Network</label>
+                  <label className="text-xs uppercase tracking-wide text-muted">
+                    Destination network
+                  </label>
                   <NetworkSelect
                     value={chain}
                     allowedValues={[
@@ -379,7 +413,22 @@ export default function PayCard({
                 </div>
               ) : (
                 <div className="rounded-xl bg-surface2 p-3 text-sm text-muted">
-                  Network: Solana
+                  Destination network: Solana
+                </div>
+              )}
+
+              {addressKind === "evm" && (
+                <div className="space-y-2">
+                  <label className="text-xs uppercase tracking-wide text-muted">
+                    Asset you want to send
+                  </label>
+                  <AssetSelect
+                    value={asset}
+                    onChange={(value) => {
+                      invalidateQuote();
+                      setAsset(value);
+                    }}
+                  />
                 </div>
               )}
 
@@ -462,7 +511,10 @@ export default function PayCard({
           <dl className="space-y-2 text-sm">
             <div className="flex justify-between">
               <dt className="text-muted">You pay</dt>
-              <dd>{quote.solToPay.toFixed(5)} SOL</dd>
+              <dd>
+                {quote.amountToPay.toFixed(quote.payAsset === "usdc" ? 6 : 5)}{" "}
+                {quote.payAsset.toUpperCase()}
+              </dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-muted">Cost above market</dt>
@@ -473,6 +525,8 @@ export default function PayCard({
               <dd>{quote.timeEstimateSeconds}s</dd>
             </div>
           </dl>
+
+          {currency === "usd" && <CoinGeckoCredit />}
 
           {!done && (
             <button onClick={pay} disabled={paying} className={primaryBtn}>
@@ -498,7 +552,6 @@ export default function PayCard({
             </div>
           )}
 
-          <p className="text-center text-xs text-muted">Price data by CoinGecko API</p>
         </div>
       )}
     </div>

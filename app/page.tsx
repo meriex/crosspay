@@ -4,26 +4,27 @@ import Header from "./components/header";
 import Segment from "./components/segment";
 import ReceiveCard from "./components/RecieveCard";
 import PayCard from "./components/PayCard";
+import FeedbackBar from "./components/FeedbackBar";
 
 const problems = [
   [
-    "No bridges, no swaps",
-    "Create one payment link and let the payer choose where they pay from.",
+    "No manual bridging",
+    "Create one payment link. The payer can pay from Solana or any supported network, and CrossPay handles the route.",
   ],
   [
-    "The exact amount arrives",
-    "Ask for $50 and the receiver gets the requested value in SOL.",
+    "Choose SOL or USDC",
+    "Create a request for SOL or USDC on Solana. Fixed and sender-chosen amounts are both supported.",
   ],
   [
-    "A fair-price check",
-    "Quotes use live CoinGecko market prices, so the amount and cost stay clear.",
+    "Clear pricing",
+    "Live CoinGecko prices show the amount to pay, receiver value and estimated cost.",
   ],
 ];
 
 const steps = [
-  ["1", "Create a request", "Add a Solana address and the USD value to receive."],
-  ["2", "Choose how to pay", "The payer selects Solana, Base or Arbitrum and pays with SOL or USDC."],
-  ["3", "Delivered in SOL", "CrossPay routes the payment to the receiver's Solana wallet."],
+  ["1", "Create a payment request", "Enter a Solana wallet, choose SOL or USDC, and set a fixed or open amount."],
+  ["2", "Share the link", "Send the QR or payment link to the payer, with an optional description."],
+  ["3", "Payer chooses the route", "They pay from Solana or a supported chain and the receiver gets the selected asset."],
 ];
 
 export default function Home() {
@@ -33,25 +34,24 @@ export default function Home() {
     <div className="min-h-screen">
       <Header />
       <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-8 sm:pt-14">
-        <section className="grid items-center gap-10 lg:grid-cols-2 lg:gap-16 lg:py-10">
-          <div className="text-center lg:text-left">
-            <h1 className="text-5xl font-semibold leading-[1.05] tracking-tight sm:text-6xl lg:text-7xl">
+        <section className="grid items-start gap-10 lg:grid-cols-2 lg:gap-16 lg:py-10">
+          <div className="text-center lg:-translate-y-5 lg:text-left">
+            <h1 className="text-5xl font-semibold leading-[1.05] tracking-tight sm:text-6xl lg:text-6xl">
               Send and receive payments on Solana.
               <br />
               <span className="mt-4 inline-block rounded-2xl bg-accent px-4 py-1 text-accent-fg">
                 Instantly.
               </span>
             </h1>
-            <p className="mx-auto mt-6 max-w-xl text-base text-muted sm:text-lg lg:mx-0">
-              Pay or create payment link and get paid in Sol or Usdc, you can pay 
-              or receive payments from other chains all on sol
+            <p className="mx-auto mt-3 max-w-xl text-base text-muted sm:text-lg lg:mx-0">
+              Pay across supported chains from Solana, or create a payment link to receive SOL or USDC in your Solana wallet from other supported chains—all without managing a bridge yourself.
             </p>
             <div className="mt-8 flex flex-wrap justify-center gap-3 lg:justify-start">
               <a
                 href="#app"
                 className="rounded-xl bg-accent px-6 py-3 font-semibold text-accent-fg transition hover:opacity-90"
               >
-                Start paying
+                Get started
               </a>
               <a
                 href="#how"
@@ -82,9 +82,9 @@ export default function Home() {
             Why CrossPay
           </h2>
           <p className="mt-3 max-w-2xl text-muted">
-            Paying someone on another blockchain usually means finding a bridge,
-            swapping tokens, buying gas on the other side, and hoping nothing
-            goes wrong. CrossPay turns all of that into one payment.
+            CrossPay makes crypto payments feel simple. Receiver choose SOL or USDC,
+            set a fixed or open amount, and share one payment link. Payers choose
+            the network and route that works for them and crosspay does the rest.
           </p>
           <div className="mt-6 grid gap-3 sm:grid-cols-3">
             {problems.map(([title, text]) => (
@@ -118,9 +118,11 @@ export default function Home() {
           </div>
         </section>
 
+        <FeedbackBar />
+
         <footer className="mt-16 flex flex-col items-center justify-between gap-2 border-t border-line pt-6 text-xs text-muted sm:flex-row">
-          <p>CrossPay powered by Solana</p>
-          <p>Data by CoinGecko API · Built on Solana</p>
+          <p>Your home for cross-chain payments on Solana</p>
+          <p>Built on Solana</p>
         </footer>
       </main>
     </div>

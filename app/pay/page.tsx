@@ -11,6 +11,10 @@ function PayInner() {
   const net = sp.get("net") ?? "solana";
   const to = sp.get("to") ?? "";
   const amount = sp.get("amount") ?? "";
+  const requestAmount = sp.get("requestAmount") ?? "";
+  const requestCurrency = sp.get("requestCurrency") ?? "usd";
+  const receive = sp.get("receive") ?? "sol";
+  const description = sp.get("description") ?? "";
 
   if (net !== "solana" && !ENABLE_EVM_RECEIVE) {
     return (
@@ -24,7 +28,17 @@ function PayInner() {
   }
 
   if (net === "solana") {
-    return <PayLink locked to={to} usd={amount} />;
+    return (
+      <PayLink
+        locked
+        to={to}
+        usd={amount}
+        requestAmount={requestAmount}
+        requestCurrency={requestCurrency}
+        receiveAsset={receive}
+        description={description}
+      />
+    );
   }
   return (
     <PayCard

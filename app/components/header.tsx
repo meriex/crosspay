@@ -149,7 +149,7 @@ export default function Header({
                   type="button"
                   onClick={disconnectEvm}
                   title="Disconnect EVM wallet"
-                  className="hidden rounded-full border border-line px-3 py-2 text-xs transition hover:bg-surface2 sm:inline"
+                  className="rounded-full border border-line px-2.5 py-2 text-xs transition hover:bg-surface2"
                 >
                   EVM {evmAddress.slice(0, 6)}…
                 </button>

@@ -9,6 +9,10 @@ const NATIVE_SOL = "11111111111111111111111111111111";
 export async function GET(req: NextRequest) {
   const key = process.env.COINGECKO_API_KEY;
   const relayKey = process.env.RELAY_API_KEY;
+  const receive =
+    new URL(req.url).searchParams.get("receive") === "usdc"
+      ? "usdc"
+      : "sol";
   if (!key) {
     return NextResponse.json({ error: "Missing API key" }, { status: 500 });
   }
@@ -17,8 +21,8 @@ export async function GET(req: NextRequest) {
   }
 
   const usd = Number(new URL(req.url).searchParams.get("usd"));
-  const receive = new URL(req.url).searchParams.get("receive") === "usdc" ? "usdc" : "sol";
   const user = new URL(req.url).searchParams.get("user") ?? "";
+  const recipient = new URL(req.url).searchParams.get("recipient") ?? "";
   if (!usd || usd < MIN_USD) {
     return NextResponse.json({ error: `Minimum payment is $${MIN_USD}` }, { status: 400 });
   }
@@ -49,6 +53,9 @@ export async function GET(req: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: "Wallet required for USDC quotes" }, { status: 400 });
   }
+  if (!recipient) {
+    return NextResponse.json({ error: "Recipient wallet required" }, { status: 400 });
+  }
 
   const relayRes = await fetch("https://api.relay.link/quote/v3", {
     method: "POST",
@@ -61,6 +68,7 @@ export async function GET(req: NextRequest) {
       destinationCurrency: SOL_USDC,
       amount: Math.round(usd * 1_000_000).toString(),
       tradeType: "EXACT_OUTPUT",
+      recipient,
     }),
     cache: "no-store",
   });

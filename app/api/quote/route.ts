@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { MAX_USD } from "../../../lib/config";
+import { MAX_USD, MIN_USD } from "../../../lib/config";
 
 const SOLANA = 792703809;
 const NATIVE_SOL = "11111111111111111111111111111111";
@@ -36,6 +36,12 @@ export async function GET(req: NextRequest) {
   if (usd > MAX_USD) {
     return NextResponse.json(
       { error: `Maximum payment is $${MAX_USD} for now` },
+      { status: 400 }
+    );
+  }
+  if (usd < MIN_USD) {
+    return NextResponse.json(
+      { error: `Minimum payment is $${MIN_USD}` },
       { status: 400 }
     );
   }
@@ -96,17 +102,20 @@ export async function GET(req: NextRequest) {
     //Comparing Relay's real cost with CoinGecko's market prices
   const d = relay.details;
   const decimals = d.currencyOut.currency.decimals;
-  const solToPay = Number(d.currencyIn.amountFormatted);
+  const amountToPay = Number(d.currencyIn.amountFormatted);
   const receiverGets = Number(d.currencyOut.amountFormatted);
-  const receiverUsd = receiverGets;
-  const paidAtMarketUsd = solToPay * solPrice;
-  const overheadPct = ((paidAtMarketUsd - receiverUsd) / paidAtMarketUsd) * 100;
+  const receiverUsd = asset === "eth" ? receiverGets * ethPrice : receiverGets;
+  const payAssetPriceUsd = payAsset === "usdc" ? 1 : solPrice;
+  const paidAtMarketUsd = amountToPay * payAssetPriceUsd;
+  const overheadPct = receiverUsd
+    ? ((paidAtMarketUsd - receiverUsd) / receiverUsd) * 100
+    : 0;
 
   return NextResponse.json({
     asset,
     receiverGets,
     receiverUsd,
-    solToPay,
+    amountToPay,
     solPriceUsd: solPrice,
     payAsset,
     overheadPct,
