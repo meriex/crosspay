@@ -138,7 +138,7 @@ npm run lint
 
 - Live app: https://crosspay-tau.vercel.app/
 - Public repository: https://github.com/meriex/crosspay
-- Demo video (up to three minutes):
+- Demo video: https://x.com/emerie_dev/status/2132985974946734488?a=kXwUp13JVmBWUiaaZuc&s=20
 
 ## Built during the hackathon
 
