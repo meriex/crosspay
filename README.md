@@ -1,22 +1,24 @@
 # CrossPay
 
-**cross-chain payments made easy on Solana.**
+**Your home for cross-chain payments on Solana.**
 
-CrossPay lets people pay a recipient on Base or Arbitrum from a Solana wallet, or create a link to request SOL or USDC on Solana. Payers choose a supported route without having to manage a bridge themselves. CoinGecko prices and currency rates help them understand the amount before paying.
+CrossPay lets people pay a recipient on Base or Arbitrum from a Solana wallet, or create a link to request SOL or USDC on Solana. Payers choose an available route without having to manage a bridge themselves. CoinGecko prices and currency rates help them understand the amount before paying.
 
 ## The problem
 
-Paying across chains can mean finding a bridge, checking which assets work, and figuring out how much to send. Getting paid can be just as awkward when the sender uses a different network. CrossPay puts the payment request and route choice in one flow the user .
+Paying across chains can mean finding a bridge, checking which assets work, and figuring out how much to send. Getting paid can be just as awkward when the sender uses a different network. CrossPay puts the payment request and route choice in one flow.
 
-**Who it's for:** Solana users who want to receive SOL or USDC from payers on Solana, Base, or Arbitrum. It may be useful for freelancers, small businesses, and people who don't want to handle bridging themselves. The receiver shares a Solana address; the payer chooses an available route, most crypto users loves keeping their finances in stables like USDC crosspay helps them achieve that.
+**Who it's for:** Solana users who want to receive SOL or USDC from payers on Solana, Base, or Arbitrum. This includes freelancers, small businesses, and people who prefer to hold stablecoins. The receiver shares a Solana address; the payer chooses an available route.
 
-## How it works
+## Try it (about 2 minutes)
 
-### Pay
+The live app: [crosspay-tau.vercel.app](https://crosspay-tau.vercel.app/).
+
+**Pay:**
 
 Connect a Solana wallet, enter the recipient's address, choose a destination network and asset, and review the quote. CrossPay supports direct SOL transfers to Solana addresses and supported routes from Solana to Base or Arbitrum. Approve the payment in your Solana wallet after checking the details.
 
-### Get paid
+**Get paid:**
 
 Connect a Solana wallet or enter a Solana address to create a payment link for SOL or USDC. Set a fixed amount or let the payer choose, add an optional description, and share the link or QR code. The payer can use an available Solana, Base, or Arbitrum route; the receiver gets the asset requested on Solana.
 
@@ -24,7 +26,7 @@ Fixed requests can be entered in USD, EUR, GBP, or NGN. The selected currency st
 
 ## Screenshots
 
-These three screenshots show the Pay form, Get paid form, and payer's checkout.
+These screenshots show the Pay form, Get paid form, and payer checkout.
 
 <table>
   <tr>
@@ -36,11 +38,10 @@ These three screenshots show the Pay form, Get paid form, and payer's checkout.
       <img src="public/screenshots/get-paid.png" alt="CrossPay Get paid form with a local currency request" />
       <p><strong>Get paid:</strong> set the receiving asset, amount, currency, and optional description.</p>
     </td>
-  </tr>
-  <tr>
+     <tr>
     <td colspan="2" align="center">
-      <img src="public/screenshots/checkout.png" alt="Payer reviewing a CrossPay request and payment route" width="70%" />
-      <p><strong>Review and pay:</strong> check the amount and route before approving in a wallet.</p>
+      <img src="public/screenshots/checkout.png" alt="Payer reviewing a CrossPay payment request before approving it" width="70%" />
+      <p><strong>Checkout:</strong> review the payment details and route before approving in a wallet.</p>
     </td>
   </tr>
 </table>
@@ -51,7 +52,7 @@ These three screenshots show the Pay form, Get paid form, and payer's checkout.
 | --- | --- | --- |
 | Pay | Solana to Solana | Send SOL directly to a Solana address. |
 | Pay | Solana to Base or Arbitrum | Request a supported cross-chain quote and pay from the connected Solana wallet. |
-| Get paid | Solana to Solana | Pay a request on Solana; the receiver gets the selected SOL or USDC asset. |
+| Get paid | Solana to Solana | SOL requests use a direct transfer; USDC requests use a Relay quote and settle in USDC. |
 | Get paid | Base or Arbitrum to Solana | Pay a request through a supported route; funds settle to the receiver's Solana wallet. |
 
 Available assets and routes depend on the quote returned by the app. Confirm the network, asset, address, and amount before approving a transaction.
@@ -106,7 +107,7 @@ NEXT_PUBLIC_SOLANA_RPC_URL=
 NEXT_PUBLIC_FEEDBACK_FORM_URL=
 ```
 
-Add your own API credentials where required. The Solana RPC URL is optional; without it, the app uses Solana mainnet's public RPC endpoint. The feedback form URL is optional and can override the default CrossPay feedback form. Keep `.env.local` private and never commit API keys.
+Add your CoinGecko Pro or Analyst API key and Relay API key. The Solana RPC URL is optional; without it, the app uses Solana mainnet's public RPC endpoint. The feedback form URL is optional and can override the default CrossPay feedback form. Keep `.env.local` private and never commit API keys.
 
 ```bash
 npm run dev
@@ -131,29 +132,22 @@ npm run lint
 - `/api/receive-quote` — Base/Arbitrum payment route to a Solana receiver
 - `/api/status` — Relay intent status
 - `/api/deposit-status` — Relay deposit status
-- `/api/relay-quote` — Relay quote for a supported Solana-to-EVM route
-
 
 
 ## Demo and submission
 
-- Live app:
-- Public repository:
+- Live app: https://crosspay-tau.vercel.app/
+- Public repository: https://github.com/meriex/crosspay
 - Demo video (up to three minutes):
 
-## Hackathon build notes
+## Built during the hackathon
 
-CrossPay started with Pay at first. The feature added for this hackathon is Get paid: a Solana wallet can create a shareable request for SOL or USDC, set a fixed or open amount, and let the payer choose an available route. It was built during the hackathon period.
+CrossPay was built for the CoinGecko × Superteam Long Tail hackathon. The repository was created on 7 December 2026, and both Pay and Get paid were developed during the hackathon.
 
-## Expectations
+## Planned features
 
-- Complete and verify Solana-to-Solana USDC payments from payment links.
 - Add payment activity so users can review requests and track delivery.
 - Explore support for more networks and assets as routes are tested.
-
-## Known issues
-
-- Solana-to-Solana payments for requests set to receive USDC are not working yet.
 
 ## Disclaimer
 

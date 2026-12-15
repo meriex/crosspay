@@ -91,7 +91,7 @@ export default function ReceiveCard() {
 
   return (
     <>
-      <div className="space-y-5 rounded-3xl border border-line bg-surface p-5 shadow-sm sm:p-6">
+      <div className="min-w-0 space-y-5 rounded-3xl border border-line bg-surface p-5 shadow-sm sm:p-6">
         {ENABLE_EVM_RECEIVE ? (
           <div className="space-y-2">
             <label className="text-xs uppercase tracking-wide text-muted">Get paid on</label>
@@ -236,12 +236,12 @@ export default function ReceiveCard() {
             <label className="text-xs uppercase tracking-wide text-muted">
               You request ({currency.toUpperCase()})
             </label>
-            <div className="flex items-center gap-2">
-              <span className="text-4xl font-semibold text-muted">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-4xl font-semibold text-muted">
                 {currencySymbol(currency)}
               </span>
               <input
-                className="min-w-0 flex-1 bg-transparent text-5xl font-semibold outline-none placeholder:text-muted/40"
+                className="min-w-0 flex-1 bg-transparent text-4xl font-semibold outline-none placeholder:text-muted/40 sm:text-5xl"
                 type="number"
                 inputMode="decimal"
                 min="0"
@@ -262,7 +262,7 @@ export default function ReceiveCard() {
                   setAmountInputOverride(null);
                   setCurrency(event.target.value);
                 }}
-                className="rounded-xl border border-line bg-surface p-2 text-sm outline-none"
+                className="shrink-0 rounded-xl border border-line bg-surface p-2 text-sm outline-none"
                 aria-label="Local currency"
               >
                 <option value="usd">USD</option>

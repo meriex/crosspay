@@ -307,8 +307,13 @@ export default function PayLink({
     try {
       setError("");
       setStatus("Approve the payment in your wallet…");
-      if (solQuote.receive === "usdc" && solQuote.steps?.[0]?.data) {
-        const step = solQuote.steps[0];
+      if (solQuote.receive === "usdc") {
+        const step = solQuote.steps?.[0];
+        if (!step?.data?.instructions?.length) {
+          throw new Error(
+            "The USDC quote is missing payment instructions. Please get a new quote."
+          );
+        }
         const instructions = (step.data?.instructions ?? []).map(
           (instruction) =>
             new TransactionInstruction({
@@ -328,18 +333,26 @@ export default function PayLink({
             )
           )
         ).filter(Boolean) as AddressLookupTableAccount[];
-        const { blockhash } = await connection.getLatestBlockhash();
+        const { blockhash, lastValidBlockHeight } =
+          await connection.getLatestBlockhash();
         const message = new TransactionMessage({
           payerKey: publicKey,
           recentBlockhash: blockhash,
           instructions,
         }).compileToV0Message(tables);
         const tx = new VersionedTransaction(message);
-        await sendTransaction(tx, connection);
-        setStatus("USDC sent. Confirming on Solana…");
+        const signature = await sendTransaction(tx, connection);
+        setStatus("Confirming the USDC payment on Solana…");
+        const confirmation = await connection.confirmTransaction(
+          { signature, blockhash, lastValidBlockHeight },
+          "confirmed"
+        );
+        if (confirmation.value.err) {
+          throw new Error("The USDC payment failed to confirm on Solana.");
+        }
+        setTxLink(`https://solscan.io/tx/${signature}`);
         setDone(true);
-        setStatus("Delivered");
-        setPaying(false);
+        setStatus("");
         return;
       }
       const { blockhash, lastValidBlockHeight } =

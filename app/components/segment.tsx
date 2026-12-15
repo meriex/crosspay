@@ -24,7 +24,7 @@ export default function Segment({
           onClick={() => onChange(o.value)}
           className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
             value === o.value
-              ? "border border-accent/70 bg-accent/15 text-fg shadow-sm"
+              ? "border border-[#a8d229] bg-[#a8d229]/20 text-fg shadow-sm"
               : "text-muted hover:text-fg"
           } ${o.disabled ? "cursor-not-allowed opacity-40" : ""}`}
         >

@@ -44,7 +44,7 @@ export default function Home() {
               </span>
             </h1>
             <p className="mx-auto mt-3 max-w-xl text-base text-muted sm:text-lg lg:mx-0">
-              Pay across supported chains from Solana, or create a payment link to receive SOL or USDC in your Solana wallet from other supported chains—all without managing a bridge yourself.
+              Pay across chains from your Solana wallet, or get paid in SOL from other chains. Without the stress of bridging
             </p>
             <div className="mt-8 flex flex-wrap justify-center gap-3 lg:justify-start">
               <a
@@ -62,7 +62,7 @@ export default function Home() {
             </div>
           </div>
 
-          <div id="app" className="mx-auto w-full max-w-md scroll-mt-24 lg:ml-auto lg:mr-0">
+          <div id="app" className="mx-auto min-w-0 w-full max-w-md scroll-mt-24 lg:ml-auto lg:mr-0">
             <div className="mb-4">
               <Segment
                 value={tab}
