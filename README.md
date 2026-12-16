@@ -8,7 +8,7 @@ CrossPay lets people pay a recipient on Base or Arbitrum from a Solana wallet, o
 
 Paying across chains can mean finding a bridge, checking which assets work, and figuring out how much to send. Getting paid can be just as awkward when the sender uses a different network. CrossPay puts the payment request and route choice in one flow.
 
-**Who it's for:** Solana users who want to receive SOL or USDC from payers on Solana, Base, or Arbitrum. This includes freelancers, small businesses, and people who prefer to hold stablecoins. The receiver shares a Solana address; the payer chooses an available route.
+**Who it's for:** New and existing Solana users who want to receive SOL or USDC from payers on Solana, Base, or Arbitrum. This includes freelancers, small businesses, and people who prefer to hold stablecoins. The receiver shares a Solana address; the payer chooses an available route.
 
 ## Try it (about 2 minutes)
 
